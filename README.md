@@ -1,5 +1,8 @@
 # FRITZ!Powerline Monitor
 
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/711it)
+[![PayPal](https://img.shields.io/badge/PayPal-tip-00457C?logo=paypal&logoColor=white)](https://paypal.me/711IT)
+
 Real-time spectrum + link quality monitor for AVM **FRITZ!Powerline** HomePlug AV2 adapters, with a self-contained web dashboard.
 
 Polls the adapter's hidden `/net/plc_json.lua` endpoint to read the per-carrier SNR (the same data shown in the official AVM webui's "Powerline-Spektrum" view), aggregates it into a tiered SQLite store, and renders an SDR-style waterfall + line charts in the browser.
@@ -106,3 +109,10 @@ Edit `config.json` and `systemctl restart fritz-powerline` to apply.
 See [CLAUDE.md](./CLAUDE.md) for a pointed architecture brief: the spectrum codec, SNR scaling formula, frequency mapping, and the live-vs-arch read merge. It's written for AI coding assistants but humans benefit too.
 
 In short: HomePlug AV2 is OFDM over the AC mains in 1.8–67 MHz with adaptive bit-loading per carrier. The chip exposes per-carrier SNR (Min/Max/Mean across 6 AC-synchronous time slots) and a target carrier count. Each FRITZ poll yields ~672 carrier values per direction × 3 statistics; we re-scale them to dB the same way the AVM webui does and visualise the result.
+
+## Support
+
+This project is free and open-source. If it's useful to you, a small tip keeps it going:
+
+- ☕ **Ko-fi:** https://ko-fi.com/711it
+- 💸 **PayPal:** https://paypal.me/711IT
