@@ -159,5 +159,28 @@ class BackendTest(unittest.TestCase):
             devolo.DevoloBackend(cfg, fetch=self.fetch, mdns=self.mdns).read()
 
 
+class HostPinning(unittest.TestCase):
+    """A configured host must never be swapped for another mDNS announcement
+    (the password would be sent there)."""
+
+    def _backend(self, services, host):
+        from backends.devolo import DevoloBackend
+        return DevoloBackend({"host": host, "password": "secret"},
+                             fetch=lambda *a, **k: self.fail("must not fetch"),
+                             mdns=lambda host=None: services)
+
+    def test_other_announcer_is_not_used_when_host_is_set(self):
+        evil = {"ip": "192.0.2.66", "port": 80, "path": "abc", "version": "v0", "mac": "AABBCCDDEEFF"}
+        from backends.base import BackendError
+        with self.assertRaises(BackendError):
+            self._backend([evil], "192.0.2.10")._service()
+
+    def test_malformed_announcements_are_ignored(self):
+        bad = {"ip": "192.0.2.10", "port": 80, "path": "../../x", "version": "v0", "mac": "AABBCCDDEEFF"}
+        from backends.base import BackendError
+        with self.assertRaises(BackendError):
+            self._backend([bad], None)._service()
+
+
 if __name__ == "__main__":
     unittest.main()

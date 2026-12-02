@@ -33,6 +33,8 @@ Only the stdlib is used: a minimal protobuf wire-format reader and a minimal
 mDNS client (RFC 6762 / RFC 6763) instead of the protobuf/zeroconf packages.
 """
 import hashlib
+import ipaddress
+import re
 import socket
 import struct
 import time
@@ -294,6 +296,20 @@ def http_fetch(url, password, timeout=HTTP_TIMEOUT):
                        f"in config.json to the adapter's web password ({last})")
 
 
+_SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+def _valid_service(s):
+    """Reject announcements that would build odd URLs (path traversal, bad port)."""
+    try:
+        ipaddress.ip_address(s["ip"])
+        port = int(s["port"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (0 < port < 65536 and bool(_SAFE_TOKEN.match(str(s.get("path", ""))))
+            and bool(_SAFE_TOKEN.match(str(s.get("version", "")))))
+
+
 class DevoloBackend(Backend):
     name = "devolo"
     label = "devolo (Magic G.hn, dLAN)"
@@ -309,9 +325,16 @@ class DevoloBackend(Backend):
         if self._svc:
             return self._svc
         host = self.cfg.get("host")
-        services = self._mdns(host=host)
+        # mDNS answers are unauthenticated: anyone on the LAN can announce a
+        # service. Only well-formed entries are used, and with a configured host
+        # nothing else is ever contacted (the password would go to it).
+        services = [s for s in self._mdns(host=host) if _valid_service(s)]
         if host:
-            services = [s for s in services if s["ip"] == host] or services
+            services = [s for s in services if s["ip"] == host]
+            if not services:
+                raise BackendError(
+                    f"no devolo API announced by {host} via mDNS (_dvl-plcnetapi._tcp.local) — "
+                    "check the IP, or that UDP 5353 is not blocked")
         if not services:
             raise BackendError(
                 "no devolo adapter found via mDNS (_dvl-plcnetapi._tcp.local) — check the "
