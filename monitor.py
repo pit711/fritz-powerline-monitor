@@ -803,9 +803,12 @@ def to_dB(raw, granularity, divider):
     return raw / float(granularity * divider * 4)
 
 
-def fetch_range(conn, t_from, t_to, max_buckets=600):
+def fetch_range(conn, t_from, t_to, max_buckets=600, include_spectrum=True):
     """Combine arch + live for [t_from, t_to], bucketed to ≤max_buckets cols.
-    Returns dict suitable for JSON: phy series + spectrum heatmap (rx_mean, tx_mean)."""
+    Returns dict suitable for JSON: phy series + spectrum heatmap (rx_mean, tx_mean).
+    include_spectrum=False skips reading and decoding the spectrum BLOBs (the
+    expensive part: a 24 h range holds ~28 000 of them) and omits the heatmaps."""
+    spec_col = "spectrum" if include_spectrum else "NULL"
     span = max(1, t_to - t_from)
     target_bucket = max(int(span // max_buckets), 3)
 
@@ -813,7 +816,7 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
     arch_rows = conn.execute(
         "SELECT ts, bucket_seconds, n_samples, rx_phy_avg, rx_phy_min, rx_phy_max, "
         "tx_phy_avg, tx_phy_min, tx_phy_max, granularity, carrier_count, "
-        "rx_slot_mask, tx_slot_mask, spectrum, "
+        f"rx_slot_mask, tx_slot_mask, {spec_col}, "
         "ping_ms_avg, ping_ms_min, ping_ms_max "
         "FROM samples_arch WHERE ts >= ? AND ts < ? ORDER BY ts",
         (t_from, t_to),
@@ -822,7 +825,7 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
     # 2) Pull live in range
     live_rows = conn.execute(
         "SELECT ts, rx_phy, tx_phy, granularity, carrier_count, rx_slot_mask, tx_slot_mask, "
-        "spectrum, ping_ms "
+        f"{spec_col}, ping_ms "
         "FROM samples_live WHERE ts >= ? AND ts < ? ORDER BY ts",
         (t_from, t_to),
     ).fetchall()
@@ -954,7 +957,7 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
         else:
             tx_heat.append(None)
 
-    return {
+    out = {
         "from": t_from, "to": t_to,
         "bucket_seconds": target_bucket,
         "carrier_count": n,
@@ -965,6 +968,9 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
         "rx_heat": rx_heat,
         "tx_heat": tx_heat,
     }
+    if not include_spectrum:
+        del out["rx_heat"], out["tx_heat"]
+    return out
 
 
 class DeviceInfoCache:
@@ -1270,12 +1276,10 @@ class Handler(BaseHTTPRequestHandler):
                 max_b = max(20, min(max_b, 2000))
                 include_spectrum = q.get("include_spectrum", ["1"])[0] != "0"
                 conn = db_connect()
-                res = fetch_range(conn, t_from, t_to, max_buckets=max_b)
+                res = fetch_range(conn, t_from, t_to, max_buckets=max_b,
+                                  include_spectrum=include_spectrum)
                 if not res:
                     return self._send(200, {"empty": True, "from": t_from, "to": t_to})
-                if not include_spectrum:
-                    res.pop("rx_heat", None)
-                    res.pop("tx_heat", None)
                 return self._send(200, res)
 
             if u.path == "/api/snapshot":
