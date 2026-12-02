@@ -15,14 +15,15 @@ Polls the adapter's hidden `/net/plc_json.lua` endpoint to read the per-carrier 
 
 - **Live mode** — spectrum + SDR-style waterfall + PHY rate + ICMP ping, pushed to the browser via Server-Sent Events.
 - **Tag / Woche / Monat archive views** with phy/ping time series and a frequency × time waterfall heatmap. Click anywhere in the waterfall to load the spectrum snapshot at that moment.
-- **Rhythmic-device detection** on the Woche tab. Scans the week's Rx heatmap for carriers whose activity (or inactivity, in *Invertiert* mode) repeats at the same time of day on ≥N of the 7 days. Finds timer-driven consumers like aquarium lighting, night-storage heaters or always-on noise sources. Thresholds (dB / min days / min duration) are live-adjustable; V2 masks out amateur-band notches and permanently-disabled carriers.
+- **Device-pattern detection (V3)** on the Woche and Monat tabs, for Rx or Tx. Splits the waterfall into spectral fingerprints with non-negative matrix factorisation (NMF), so overlapping appliances are separated instead of merged. Each fingerprint is classified from its on/off pattern: daily timer (24 h autocorrelation), cycling device like a fridge or pump (detected cycle length), always-on noise source, or irregular. A second pass scans what NMF left unexplained for narrow daily patterns. Every pattern has a confidence score, an hour-of-day profile and is outlined in the waterfall; pure noise is rejected by a significance test. Amateur-band notches and carriers the chip switched off are excluded.
+- **Rhythmic-device detection V1/V2** (fixed dB threshold, same time of day on ≥N days) is still available for comparison.
 - **Tiered storage** — full-resolution samples for the last ~25 h, then 5-minute buckets for 30 days. Daily rollup keeps total DB size under ~40 MB.
 - **Compact spectrum codec** — uint16 + zlib, ~960 B per sample (vs. ~10 KB JSON).
 - **Amateur-radio band overlay** — 160 m … 6 m bands labelled in every spectrum view, shows the regulatory notches.
 - **Info tab** with adapter details, SNR statistics, time-window aggregates, notch detection, and a primer on how HomePlug AV2 works.
 - **Cross-platform setup wizard** (Linux / macOS / Windows PowerShell) — asks for language (English / Deutsch), parallel-scans the local /24 for FRITZ devices, validates the login against the device with a retry loop on bad passwords, lets you pick between multiple locals/remotes if `ListAdapters` returns more than one, and stores the password encrypted (scrypt + HMAC-SHA256, machine-bound).
 
-No build step, no JS framework, no external Python dependencies — only `python3` and the system `ping` binary.
+No build step, no JS framework, no external Python dependencies — only `python3` and the system `ping` binary. Node.js is needed only to run the detector tests.
 
 ## Tested with
 
@@ -31,6 +32,20 @@ No build step, no JS framework, no external Python dependencies — only `python
 - Python 3.10 / Linux
 
 The protocol should also work on the 1240E / 1260E / 546E and similar HomePlug AV2 models from AVM, but is untested.
+
+## Hardware
+
+You need at least two FRITZ!Powerline adapters, and the monitor talks to one of them (the one with a web UI). The links below are Amazon affiliate links (amazon.de). They help fund the project, and the price stays the same for you.
+
+| Adapter set | Notes |
+|---|---|
+| [FRITZ!Powerline 540E WLAN Set](https://www.amazon.de/s?k=FRITZ%21Powerline+540E+WLAN+Set&tag=wobranding-21) | Tested combination (540E + 510E) |
+| [FRITZ!Powerline 510E Set](https://www.amazon.de/s?k=FRITZ%21Powerline+510E+Set&tag=wobranding-21) | Tested as the remote adapter |
+| [FRITZ!Powerline 1220 Set](https://www.amazon.de/s?k=FRITZ%21Powerline+1220+Set&tag=wobranding-21) | Gigabit LAN ports, untested |
+| [FRITZ!Powerline 1260 WLAN Set](https://www.amazon.de/s?k=FRITZ%21Powerline+1260+WLAN+Set&tag=wobranding-21) | With Wi-Fi 5, untested |
+| [FRITZ!Powerline 1240 AX WLAN Set](https://www.amazon.de/s?k=FRITZ%21Powerline+1240+AX+WLAN+Set&tag=wobranding-21) | With Wi-Fi 6, untested |
+
+The links open an Amazon search, so they keep working when a listing changes. This project is not affiliated with AVM.
 
 ## Quick start
 
@@ -45,6 +60,13 @@ The wizard prompts for a language (English / Deutsch), offers to scan the local 
 After setup, the same command starts the collector and the dashboard:
 
     Open http://<this-host>:8089/
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests   # rollup + slot-mask scaling
+node --test tests/                      # V3 detector on synthetic data
+```
 
 ## Install as a systemd service
 
@@ -89,6 +111,7 @@ Edit `config.json` and `systemctl restart fritz-powerline` to apply.
 | Endpoint | Purpose |
 |---|---|
 | `GET /` | Dashboard HTML |
+| `GET /detect.js` | Device-pattern detector (V3), loaded by the dashboard |
 | `GET /api/info` | Static config (host, MACs, retention, ping target) |
 | `GET /api/stats` | DB size, sample counts, last rollup, SSE subscribers |
 | `GET /api/latest` | Most recent live sample (full spectrum, scaled in dB by the client) |
