@@ -1,6 +1,6 @@
 # Plan: support for powerline adapters beyond FRITZ! (US + EU)
 
-Status: proposal, 02.12.2026. Nothing implemented yet.
+Status: implemented 02.12.2026 (backends `avm`, `qca`, `homeplug`, `devolo`). Only `avm` is confirmed on hardware; the others are tested against synthetic frames. Rate-only adapters are not recommended in the README.
 
 ## What the market allows
 
@@ -42,8 +42,8 @@ Consequence: "spectrum + waterfall + V3 detection" works for FRITZ! and Qualcomm
 4. Generic HomePlug L2 rates (Broadcom).
 5. Region-aware notches/slots in DB, detector and dashboard.
 
-## Open decisions
+## Decisions (02.12.2026)
 
-- Accept rate-only support for Broadcom and G.hn?
-- Linux-only for L2 backends, or add Npcap as optional dependency on Windows?
-- Buy one Qualcomm-based adapter pair (e.g. TP-Link TL-PA8010P kit) for real tests?
+- Rate-only support for Broadcom and G.hn: kept as backends, but not listed as recommended hardware.
+- L2 backends are Linux-only (stdlib `AF_PACKET`); no Npcap dependency.
+- Open: real test with a Qualcomm-based pair (e.g. TP-Link TL-PA8010P kit).
