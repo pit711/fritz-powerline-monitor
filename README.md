@@ -7,7 +7,11 @@ Real-time spectrum + link quality monitor for AVM **FRITZ!Powerline** HomePlug A
 
 Polls the adapter's hidden `/net/plc_json.lua` endpoint to read the per-carrier SNR (the same data shown in the official AVM webui's "Powerline-Spektrum" view), aggregates it into a tiered SQLite store, and renders an SDR-style waterfall + line charts in the browser.
 
-![Dashboard — Woche tab with device-pattern detection (Invertiert mode)](docs/dashboard-week.png)
+![Live tab — SNR spectrum, rolling waterfall, PHY rate and ping](docs/screenshot-live.png)
+
+![Woche tab — V3 device patterns outlined in the frequency × time waterfall](docs/screenshot-week-v3.png)
+
+![Device cards — appliance candidates with symbols, hour profile and confidence](docs/screenshot-device-cards.png)
 
 *Woche tab showing rate + ping history, the frequency × time waterfall, and the device-pattern detection panel (Invertiert mode: cyan outlines around rhythmic SNR dips — household consumers whose switching-on suppresses specific carriers).*
 
