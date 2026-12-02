@@ -447,6 +447,37 @@ def _migrate(conn):
         if col not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
             log("db", f"migrated: added {table}.{col}")
+    _normalize_arch_masks(conn)
+
+
+# The "mean" layer is a sum over the active time slots, so its scale depends
+# on popcount(slot_mask) of that very sample. Archive buckets therefore store
+# the mean normalised to all 6 slots and FULL_SLOT_MASK as their mask.
+FULL_SLOT_MASK = 0x3F
+FULL_SLOTS = 6
+
+
+def _normalize_arch_masks(conn):
+    """One-off repair of buckets written before rollup normalised the mean layer.
+
+    Those buckets summed samples with different slot masks and stored the mask
+    of the last sample, which mis-scaled them by up to 6/popcount (values up to
+    ~160 dB). The original per-sample masks are gone; most samples use the full
+    mask (~87 % in field data), so treating every old bucket as full-mask is the
+    closest available approximation.
+    """
+    done = conn.execute("SELECT value FROM meta WHERE key='arch_mask_normalized'").fetchone()
+    if done:
+        return
+    n = conn.execute(
+        "UPDATE samples_arch SET rx_slot_mask=?, tx_slot_mask=? "
+        "WHERE rx_slot_mask IS NOT ? OR tx_slot_mask IS NOT ?",
+        (FULL_SLOT_MASK, FULL_SLOT_MASK, FULL_SLOT_MASK, FULL_SLOT_MASK),
+    ).rowcount
+    conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('arch_mask_normalized', ?)",
+                 (str(int(time.time())),))
+    if n:
+        log("db", f"migrated: normalised slot mask of {n} archive buckets")
 
 # Spectrum BLOB = zlib( 6 layers × N carriers × uint16 LE )
 # Layer order: rx_min, rx_max, rx_mean, tx_min, tx_max, tx_mean
@@ -676,8 +707,7 @@ def rollup(conn, cfg):
             # carrier aggregation
             n = items[-1][4] or 0
             granularity = items[-1][3]
-            rx_mask = items[-1][5]
-            tx_mask = items[-1][6]
+            rx_mask = tx_mask = FULL_SLOT_MASK  # mean layer is normalised below
             agg = {k: None for k in LAYERS}
             if n:
                 rx_min_acc = [65535] * n
@@ -694,22 +724,24 @@ def rollup(conn, cfg):
                         if v < rx_min_acc[i]: rx_min_acc[i] = v
                     for i, v in enumerate(L["rx_max"]):
                         if v > rx_max_acc[i]: rx_max_acc[i] = v
+                    rx_norm = FULL_SLOTS / popcount(row[5] or FULL_SLOT_MASK)
                     for i, v in enumerate(L["rx_mean"]):
-                        rx_sum[i] += v
+                        rx_sum[i] += v * rx_norm
                     rx_cnt += 1
                     for i, v in enumerate(L["tx_min"]):
                         if v < tx_min_acc[i]: tx_min_acc[i] = v
                     for i, v in enumerate(L["tx_max"]):
                         if v > tx_max_acc[i]: tx_max_acc[i] = v
+                    tx_norm = FULL_SLOTS / popcount(row[6] or FULL_SLOT_MASK)
                     for i, v in enumerate(L["tx_mean"]):
-                        tx_sum[i] += v
+                        tx_sum[i] += v * tx_norm
                     tx_cnt += 1
                 agg["rx_min"] = rx_min_acc
                 agg["rx_max"] = rx_max_acc
-                agg["rx_mean"] = [s // max(1, rx_cnt) for s in rx_sum]
+                agg["rx_mean"] = [round(s / max(1, rx_cnt)) for s in rx_sum]
                 agg["tx_min"] = tx_min_acc
                 agg["tx_max"] = tx_max_acc
-                agg["tx_mean"] = [s // max(1, tx_cnt) for s in tx_sum]
+                agg["tx_mean"] = [round(s / max(1, tx_cnt)) for s in tx_sum]
 
             spec_blob = pack_spectrum(agg, n)
             conn.execute(
@@ -796,23 +828,15 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
 
     # Determine N (carrier count) and granularity from any row
     n, granularity = 0, 4
-    rx_mask, tx_mask = 1, 1
     for r in arch_rows:
         n = r[10] or 0; granularity = r[9] or 4
-        rx_mask = r[11] or rx_mask; tx_mask = r[12] or tx_mask
         break
     for r in live_rows:
         if not n:
             n = r[4] or 0; granularity = r[3] or 4
-            rx_mask = r[5] or rx_mask; tx_mask = r[6] or tx_mask
         break
     if not n:
         return None
-
-    rx_div = popcount(rx_mask); tx_div = popcount(tx_mask)
-    sf_minmax = 1.0 / (granularity * 4)
-    sf_rx_mean = 1.0 / (granularity * rx_div * 4)
-    sf_tx_mean = 1.0 / (granularity * tx_div * 4)
 
     # Build per-bucket aggregator
     class Acc:
@@ -857,24 +881,28 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
         if a.ping_min is None or lo < a.ping_min: a.ping_min = lo
         if a.ping_max is None or hi > a.ping_max: a.ping_max = hi
 
-    def add_spec(b, blob, n):
+    def add_spec(b, blob, n, g, rx_mask, tx_mask):
+        # Scale to dB per row: the divider depends on that row's slot mask,
+        # which the chip changes over time (see CLAUDE.md "SNR scaling").
         if not blob:
             return
         L = unpack_spectrum(blob, n)
         a = bk.setdefault(b, Acc())
+        sf_rx = 1.0 / ((g or 4) * popcount(rx_mask or FULL_SLOT_MASK) * 4)
+        sf_tx = 1.0 / ((g or 4) * popcount(tx_mask or FULL_SLOT_MASK) * 4)
         if a.rx_mean_s is None:
-            a.rx_mean_s = list(L["rx_mean"])
+            a.rx_mean_s = [v * sf_rx for v in L["rx_mean"]]
             a.rx_mean_n = 1
         else:
             for i, v in enumerate(L["rx_mean"]):
-                a.rx_mean_s[i] += v
+                a.rx_mean_s[i] += v * sf_rx
             a.rx_mean_n += 1
         if a.tx_mean_s is None:
-            a.tx_mean_s = list(L["tx_mean"])
+            a.tx_mean_s = [v * sf_tx for v in L["tx_mean"]]
             a.tx_mean_n = 1
         else:
             for i, v in enumerate(L["tx_mean"]):
-                a.tx_mean_s[i] += v
+                a.tx_mean_s[i] += v * sf_tx
             a.tx_mean_n += 1
 
     # ingest arch
@@ -885,7 +913,7 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
         # weight by n_samples so re-aggregation across larger buckets stays accurate
         w = max(1, ns or 1)
         add_phy(b, rxa, txa, w=w, rx_min=rxn, rx_max=rxm, tx_min=txn, tx_max=txm)
-        add_spec(b, blob, _n)
+        add_spec(b, blob, _n, _g, _rm, _tm)
         add_ping(b, pa, w=w, pmin=pn, pmax=pm)
 
     # ingest live (give precedence to live where overlap exists by adding regardless)
@@ -893,7 +921,7 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
         ts, rx, tx, _g, _n, _rm, _tm, blob, ping = r
         b = (ts // target_bucket) * target_bucket
         add_phy(b, rx, tx, w=1)
-        add_spec(b, blob, _n)
+        add_spec(b, blob, _n, _g, _rm, _tm)
         add_ping(b, ping, w=1)
 
     if not bk:
@@ -915,11 +943,11 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
             "ping_min": a.ping_min, "ping_max": a.ping_max,
         })
         if a.rx_mean_s:
-            rx_heat.append([round(v / a.rx_mean_n * sf_rx_mean, 2) for v in a.rx_mean_s])
+            rx_heat.append([round(v / a.rx_mean_n, 2) for v in a.rx_mean_s])
         else:
             rx_heat.append(None)
         if a.tx_mean_s:
-            tx_heat.append([round(v / a.tx_mean_n * sf_tx_mean, 2) for v in a.tx_mean_s])
+            tx_heat.append([round(v / a.tx_mean_n, 2) for v in a.tx_mean_s])
         else:
             tx_heat.append(None)
 
