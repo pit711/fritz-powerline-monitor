@@ -2023,7 +2023,9 @@ function hideLoading() {
   loadingDepth = Math.max(0, loadingDepth - 1);
   if (!loadingDepth) $("loading").classList.add("hidden");
 }
-const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+// Short timer instead of requestAnimationFrame: rAF never fires in a hidden
+// tab, which left the analysis (and the overlay) waiting forever.
+const nextFrame = () => new Promise(r => setTimeout(r, 40));
 
 function _computeArchRange(rangeKey, date) {
   if (rangeKey === "devices") {
