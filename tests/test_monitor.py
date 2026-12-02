@@ -54,6 +54,17 @@ class SlotMaskScaling(unittest.TestCase):
         for v in values:
             self.assertAlmostEqual(v, 10.0, places=1)
 
+    def test_fetch_range_weights_archive_buckets_by_sample_count(self):
+        conn = new_db()
+        t = 1_700_000_000
+        conn.execute(
+            "INSERT INTO samples_arch (ts, bucket_seconds, n_samples, rx_phy_avg, granularity, "
+            "carrier_count, rx_slot_mask, tx_slot_mask, spectrum) VALUES (?,?,?,?,?,?,?,?,?)",
+            (t, 300, 99, 100, G, N, 0x3F, 0x3F, blob(10.0, 0x3F)))
+        insert_live(conn, t + 10, 20.0, 0x3F)
+        r = monitor.fetch_range(conn, t - 1, t + 290, max_buckets=1)
+        self.assertAlmostEqual(r["rx_heat"][0][0], 10.1, places=1)
+
     def test_rollup_normalises_mixed_masks_into_full_mask(self):
         conn = new_db()
         t0 = (int(time.time()) - 3 * 86400) // 300 * 300

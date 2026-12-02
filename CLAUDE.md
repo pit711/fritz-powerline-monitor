@@ -99,7 +99,7 @@ Add new columns by appending to the `_MIGRATIONS` list — `_migrate()` runs `AL
 
 ### Dashboard
 
-`dashboard.html` is one self-contained file: vanilla JS, `<canvas>` rendering throughout, no libs, no CDN. Five tabs (`live`, `day`, `week`, `month`, `info`); the three archive tabs share one `<section data-tab="archive">` and call `loadArchive(name)` with different time spans.
+`dashboard.html` plus `detect.js` (served at `/detect.js`, loaded with a plain `<script>`): vanilla JS, `<canvas>` rendering throughout, no libs, no CDN. If `detect.js` fails to load, V3 falls back to V2. Five tabs (`live`, `day`, `week`, `month`, `info`); the three archive tabs share one `<section data-tab="archive">` and call `loadArchive(name)` with different time spans.
 
 Device-pattern detection lives in `detect.js` (V3, default) and inline in `dashboard.html` (`detectRhythmicDevices`, V1/V2). V3 pipeline, see `docs/klassifikator-v3.md`:
 1. resample to ≥15 min, drop ham-band and dark carriers, average 8 valid carriers per sub-band;

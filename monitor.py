@@ -882,29 +882,31 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
         if a.ping_min is None or lo < a.ping_min: a.ping_min = lo
         if a.ping_max is None or hi > a.ping_max: a.ping_max = hi
 
-    def add_spec(b, blob, n, g, rx_mask, tx_mask):
+    def add_spec(b, blob, n, g, rx_mask, tx_mask, w=1):
         # Scale to dB per row: the divider depends on that row's slot mask,
         # which the chip changes over time (see CLAUDE.md "SNR scaling").
         if not blob:
             return
         L = unpack_spectrum(blob, n)
         a = bk.setdefault(b, Acc())
-        sf_rx = 1.0 / ((g or 4) * popcount(rx_mask or FULL_SLOT_MASK) * 4)
-        sf_tx = 1.0 / ((g or 4) * popcount(tx_mask or FULL_SLOT_MASK) * 4)
+        # w = samples behind this row (archive buckets aggregate many), same
+        # weighting as the phy series
+        sf_rx = w / ((g or 4) * popcount(rx_mask or FULL_SLOT_MASK) * 4)
+        sf_tx = w / ((g or 4) * popcount(tx_mask or FULL_SLOT_MASK) * 4)
         if a.rx_mean_s is None:
             a.rx_mean_s = [v * sf_rx for v in L["rx_mean"]]
-            a.rx_mean_n = 1
+            a.rx_mean_n = w
         else:
             for i, v in enumerate(L["rx_mean"]):
                 a.rx_mean_s[i] += v * sf_rx
-            a.rx_mean_n += 1
+            a.rx_mean_n += w
         if a.tx_mean_s is None:
             a.tx_mean_s = [v * sf_tx for v in L["tx_mean"]]
-            a.tx_mean_n = 1
+            a.tx_mean_n = w
         else:
             for i, v in enumerate(L["tx_mean"]):
                 a.tx_mean_s[i] += v * sf_tx
-            a.tx_mean_n += 1
+            a.tx_mean_n += w
 
     # ingest arch
     for r in arch_rows:
@@ -914,7 +916,7 @@ def fetch_range(conn, t_from, t_to, max_buckets=600):
         # weight by n_samples so re-aggregation across larger buckets stays accurate
         w = max(1, ns or 1)
         add_phy(b, rxa, txa, w=w, rx_min=rxn, rx_max=rxm, tx_min=txn, tx_max=txm)
-        add_spec(b, blob, _n, _g, _rm, _tm)
+        add_spec(b, blob, _n, _g, _rm, _tm, w=w)
         add_ping(b, pa, w=w, pmin=pn, pmax=pm)
 
     # ingest live (give precedence to live where overlap exists by adding regardless)

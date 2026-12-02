@@ -215,24 +215,41 @@
   }
 
   // ---------- 5. temporal analysis of one activation series ----------
-  function autocorr(w, lag) {
+  // valid[t] === false marks data gaps; they are left out instead of being
+  // treated as "device off".
+  function autocorr(w, lag, valid = null) {
     if (lag <= 0 || lag >= w.length / 2) return null;
-    const [m] = meanStd(w);
-    let num = 0, den = 0;
+    const ok = t => !valid || valid[t];
+    let m = 0, n = 0;
+    for (let i = 0; i < w.length; i++) if (ok(i)) { m += w[i]; n++; }
+    if (!n) return null;
+    m /= n;
+    let num = 0, den = 0, pairs = 0;
     for (let i = 0; i < w.length; i++) {
+      if (!ok(i)) continue;
       const a = w[i] - m;
       den += a * a;
-      if (i + lag < w.length) num += a * (w[i + lag] - m);
+      if (i + lag < w.length && ok(i + lag)) { num += a * (w[i + lag] - m); pairs++; }
     }
+    // Rescale to the pair count a gap-free series would have, so gaps do not
+    // bias the value down and gap-free results stay identical.
+    if (pairs) num *= Math.max(0, n - lag) / pairs;
     return den ? num / den : 0;
+  }
+
+  // Analysis steps that divide a day exactly, so "lag = 24 h" is an integer
+  // number of steps and daily patterns line up.
+  const DAY_STEPS = [900, 1200, 1800, 2400, 2700, 3600, 4800, 5400, 7200, 10800, 14400, 21600, 43200, 86400];
+  function dayAlignedStep(minSec) {
+    return DAY_STEPS.find(s => s >= minSec) || 86400;
   }
 
   // Strongest local maximum of the autocorrelation between 2 steps and maxSec:
   // the cycle length of a compressor, pump or thermostat.
-  function shortPeriod(w, stepSec, maxSec) {
+  function shortPeriod(w, stepSec, maxSec, valid = null) {
     const maxLag = Math.min(Math.floor(maxSec / stepSec) + 1, Math.floor(w.length / 2) - 1);
     const acf = [];
-    for (let L = 0; L <= maxLag + 1; L++) acf.push(autocorr(w, L) ?? 0);
+    for (let L = 0; L <= maxLag + 1; L++) acf.push(autocorr(w, L, valid) ?? 0);
     let best = null;
     for (let L = 2; L <= maxLag; L++) {
       if (acf[L] > acf[L - 1] && acf[L] >= acf[L + 1] && (!best || acf[L] > best.acf)) {
@@ -349,9 +366,10 @@
   // Temporal analysis + classification of one activation series w (σ units)
   // that belongs to carriers carrierLo..carrierHi.
   function analyseActivation(w, carrierLo, carrierHi, bandCount, share, ctx) {
-    const { T, stepSec, g, nT, polarity } = ctx;
+    const { T, stepSec, g, nT, polarity, valid } = ctx;
     const thr = Math.max(ctx.minOnLevel * 0.66, twoClassThreshold(w));
-    const on = Array.from(w, v => v > thr);
+    const on = Array.from(w, (v, t) => valid[t] && v > thr);
+    const nValid = Math.max(1, valid.filter(Boolean).length);
     const onVals = w.filter((_, t) => on[t]);
     // Significance gate: NMF happily fits pure noise; a real device lifts the
     // deviation of its fingerprint far above the per-band noise σ.
@@ -362,6 +380,7 @@
     const durs = runs.map(r => (r.t1 - r.t0) / 60);
     const profileOn = new Float64Array(24), profileN = new Float64Array(24);
     for (let t = 0; t < nT; t++) {
+      if (!valid[t]) continue;
       const h = new Date(T[t] * 1000).getHours();
       profileN[h]++;
       if (on[t]) profileOn[h]++;
@@ -372,12 +391,12 @@
       carrierLo, carrierHi,
       freqLoMHz: freqMHz(carrierLo, g), freqHiMHz: freqMHz(carrierHi, g),
       bandCount,
-      duty: on.filter(Boolean).length / nT,
+      duty: on.filter(Boolean).length / nValid,
       runs, runsPerDay: runs.length / Math.max(days, 1e-9),
       medianRunMin: durs.length ? median(durs) : 0,
-      acf24: autocorr(w, Math.round(86400 / stepSec)),
-      acf7d: autocorr(w, Math.round(7 * 86400 / stepSec)),
-      period: shortPeriod(w, stepSec, 6 * 3600),
+      acf24: autocorr(w, 86400 / stepSec, valid),
+      acf7d: autocorr(w, 7 * 86400 / stepSec, valid),
+      period: shortPeriod(w, stepSec, 6 * 3600, valid),
       onLevel,
       profile, window: peakWindow(profile),
       days,
@@ -401,8 +420,8 @@
   // jumpy band with large σ) is absorbed or ignored; what the factorisation
   // leaves unexplained is scanned band by band with the 24-h autocorrelation.
   function dailyBandScan(residual, found, c) {
-    const { T, stepSec, groups, g, B, nT, o } = c;
-    const lag = Math.round(86400 / stepSec);
+    const { T, stepSec, groups, g, B, nT, o, valid } = c;
+    const lag = 86400 / stepSec;
     if (lag >= nT / 2) return [];
     const series = (polarity, b, e) => {
       const w = new Float64Array(nT);
@@ -417,7 +436,7 @@
       let best = null;
       for (const polarity of ["dip", "spike"]) {
         const w = series(polarity, b, e);
-        const acf = autocorr(w, lag) ?? 0;
+        const acf = autocorr(w, lag, valid) ?? 0;
         if (!best || acf > best.acf) best = { polarity, w, acf };
       }
       return best;
@@ -435,7 +454,7 @@
         pearson(d.activation, best.w) > 0.5);
       if (!dup) {
         const comp = analyseActivation(best.w, lo, hi, e - b + 1, 0,
-          { T, stepSec, g, nT, polarity: best.polarity, minOnLevel: 0, minPeriodAcf: o.minPeriodAcf });
+          { T, stepSec, g, nT, valid, polarity: best.polarity, minOnLevel: 0, minPeriodAcf: o.minPeriodAcf });
         if (comp && comp.runs.length && comp.kind === "taeglich") { comp.source = "bandscan"; out.push(comp); }
       }
       b = e;
@@ -454,10 +473,11 @@
     const heat = data && data[o.dir + "_heat"];
     if (!heat || !data.phy || data.phy.length < 8) return null;
     const N = data.carrier_count, g = data.granularity || 4;
-    const stepSec = Math.max(o.resampleSec, data.bucket_seconds || 0);
+    const stepSec = dayAlignedStep(Math.max(o.resampleSec, data.bucket_seconds || 0));
     const { T, rows } = resample(data, heat, stepSec);
     const nT = T.length;
     if (nT < 8) return null;
+    const valid = rows.map(Boolean);
     const { groups, excludedHam, excludedDark } = buildGroups(rows, N, g, o);
     const B = groups.length;
     if (!B) return null;
@@ -482,7 +502,7 @@
       const f = factorize(dev[polarity], nT, B, o);
       diag[polarity] = { k: f.k, explained: f.explained };
       residual[polarity] = residualOf(dev[polarity], f, nT, B);
-      const ctx = { T, stepSec, groups, g, B, nT, total: f.total, polarity,
+      const ctx = { T, stepSec, groups, g, B, nT, valid, total: f.total, polarity,
                     minOnLevel: o.minOnLevel, minPeriodAcf: o.minPeriodAcf };
       for (let i = 0; i < f.k; i++) {
         const comp = analyseComponent(f.W, f.H, f.k, i, ctx);
@@ -495,7 +515,7 @@
     const dips = devices.filter(d => d.polarity === "dip");
     devices = devices.filter(d => d.polarity === "dip" || !dips.some(p =>
       p.carrierLo <= d.carrierHi && p.carrierHi >= d.carrierLo && pearson(p.activation, d.activation) < -0.5));
-    devices.push(...dailyBandScan(residual, devices, { T, stepSec, groups, g, B, nT, o }));
+    devices.push(...dailyBandScan(residual, devices, { T, stepSec, groups, g, B, nT, o, valid }));
     for (const d of devices) delete d.activation;
     devices.sort((a, b) => b.confidence - a.confidence);
     return { devices, diag };

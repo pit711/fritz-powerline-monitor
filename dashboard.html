@@ -1149,7 +1149,7 @@ function drawHeat(data) {
                fMin, fMax, granularity: data.granularity || 4, axis:"y" };
 
   if (detectAllowed() && devDetectOn && detectedDevices) {
-    if (devVer === "v3") drawDeviceOverlayV3(ctx, archGeom, detectedDevices);
+    if (devVer === "v3" && typeof PlcDetect !== "undefined") drawDeviceOverlayV3(ctx, archGeom, detectedDevices);
     else drawDeviceOverlay(ctx, archGeom, detectedDevices);
   }
 }
@@ -1530,7 +1530,18 @@ function runDetection() {
   }
   $$(".dev-v3").forEach(el => el.classList.toggle("hidden", devVer !== "v3"));
   $$(".dev-v12").forEach(el => el.classList.toggle("hidden", devVer === "v3"));
-  if (devVer === "v3") return runDetectionV3();
+  if (devVer === "v3") {
+    if (typeof PlcDetect !== "undefined") return runDetectionV3();
+    // detect.js missing (e.g. dashboard updated but service not restarted):
+    // fall back to V2 instead of breaking the waterfall.
+    const res = detectRhythmicDevices(archData, Object.assign(currentDevOpts(), { version: "v2" }));
+    detectedDevices = res ? res.devices : null;
+    detectionDiag = res ? res.diag : null;
+    renderDeviceResults(detectedDevices, detectionDiag);
+    $("devResults").insertAdjacentHTML("afterbegin",
+      '<div class="err">detect.js nicht geladen (Dienst neu starten?) – zeige V2.</div>');
+    return;
+  }
   const res = detectRhythmicDevices(archData, currentDevOpts());
   detectedDevices = res ? res.devices : null;
   detectionDiag  = res ? res.diag    : null;
@@ -1562,7 +1573,9 @@ function renderDeviceResultsV3(devices, diag) {
   const lines = devices.map((d, i) => {
     const col = V3_COLORS[i % V3_COLORS.length];
     const freqs = `${d.freqLoMHz.toFixed(1)}–${d.freqHiMHz.toFixed(1)} MHz`;
-    const win = d.window && d.window.hours <= 16  // a near-all-day window says nothing
+    // only a daily pattern has a meaningful time window; cycling/always-on
+    // devices have a flat profile
+    const win = d.kind === "taeglich" && d.window && d.window.hours <= 16
       ? ` · meist ${String(d.window.start).padStart(2, "0")}–${String(d.window.end).padStart(2, "0")} Uhr` : "";
     const acf = d.acf24 != null ? ` · Tagesrhythmus ${d.acf24.toFixed(2)}` : "";
     const pol = d.polarity === "dip" ? "SNR ↓" : "SNR ↑";

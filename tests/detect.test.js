@@ -89,6 +89,23 @@ test("band scan finds a narrow daily device next to a dominant broadband one", (
   assert.ok(Math.abs(hit.window.start - 14) <= 1, JSON.stringify(hit.window));
 });
 
+test("data gaps do not count as device off", () => {
+  const data = makeWeek({ devices: [{ lo: 60, hi: 90, depth: 4, on: h => h >= 8 && h < 18 }] });
+  const perDay = 86400 / STEP;
+  for (let r = 2 * perDay; r < 4 * perDay; r++) data.rx_heat[r] = null; // 2 days offline
+  const hit = detectDevicesV3(data).devices.find(d => d.polarity === "dip" && overlaps(d, 60, 90));
+  assert.ok(hit && hit.kind === "taeglich", JSON.stringify(hit && [hit.kind, hit.acf24]));
+  assert.ok(hit.acf24 > 0.6, `acf24 ${hit.acf24}`);
+  assert.ok(Math.abs(hit.duty - 10 / 24) < 0.08, `duty ${hit.duty}`);
+});
+
+test("bucket sizes that do not divide a day are aligned to one that does", () => {
+  const data = makeWeek({ devices: [{ lo: 60, hi: 90, depth: 4, on: h => h >= 8 && h < 18 }] });
+  data.bucket_seconds = 1008;
+  const res = detectDevicesV3(data);
+  assert.strictEqual(86400 % res.diag.stepSec, 0, `step ${res.diag.stepSec}`);
+});
+
 test("nmf reconstructs an exact rank-2 matrix", () => {
   const nT = 30, B = 10, V = new Float32Array(nT * B);
   for (let t = 0; t < nT; t++) for (let b = 0; b < B; b++) {
