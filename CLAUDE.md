@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A self-contained service that polls a FRITZ!Powerline adapter, records its OFDM spectrum + PHY rates + ICMP ping over time, and serves a real-time dashboard. Two source files (`monitor.py`, `dashboard.html`), Python 3.7+ stdlib only — **no dependencies, no build step**.
+A self-contained service that polls a FRITZ!Powerline adapter, records its OFDM spectrum + PHY rates + ICMP ping over time, and serves a real-time dashboard. Three source files (`monitor.py`, `dashboard.html`, `detect.js`), Python 3.7+ stdlib only — **no dependencies, no build step**. Node.js only for the detector tests.
 
 ## First-time setup
 
@@ -28,7 +28,16 @@ systemctl status fritz-powerline            # health
 journalctl -u fritz-powerline -f            # tail logs
 ```
 
-Editing `dashboard.html` does **not** need a restart — the file is served fresh on every request. Browser reload picks it up.
+Editing `dashboard.html` or `detect.js` does **not** need a restart — the file is served fresh on every request. Browser reload picks it up.
+
+## Tests
+
+```
+python -m unittest discover -s tests   # rollup normalisation, per-row slot-mask scaling, arch migration
+node --test tests/                      # detect.js V3 on synthetic weeks (timer, cycling, noise, ham, band scan)
+```
+
+Real-data check without touching the device: copy the DB from the host running the service (read-only `sqlite3` backup via Python, then copy the file over), then build `/api/range` payloads with `monitor.fetch_range()` on the copy and feed them to `detect.js` in Node. `.localdata/` is git-ignored for such copies.
 
 ## Direct invocations (debugging)
 
@@ -73,6 +82,7 @@ curl -sN http://127.0.0.1:8089/api/live     | head -c 800   # SSE stream
 - **SNR scaling matches the AVM web UI**: `dB = raw / Granularity / divider / 4`, where `divider = popcount(slot_mask)` for `mean`, and `divider = 1` for `min`/`max`. Implemented in JS as `scaleArr()` and on the server in `compute_insights`.
 - **Frequency mapping**: `MHz = (carrier_idx * Granularity + 74) / 40.96`. So with `g=4` the spectrum runs ~1.81–67.79 MHz.
 - **Slot masks** are 6-bit fields representing 6 time slots per AC half-cycle. The chip enables/disables them adaptively and the divider math above depends on the popcount.
+- **Scale per row, never per range.** `fetch_range()` applies each row's own divider. `rollup()` normalises every sample's mean layer to all 6 slots (`raw × 6 / popcount`) before averaging and stores `FULL_SLOT_MASK` (0x3F). Before Dec 2026 it averaged raw values of mixed masks and stored the last sample's mask, which produced values up to ~160 dB; `_normalize_arch_masks()` repaired those buckets once (meta key `arch_mask_normalized`) by assuming full mask — an approximation, the original masks are lost.
 
 ### Storage tiers
 
@@ -90,6 +100,14 @@ Add new columns by appending to the `_MIGRATIONS` list — `_migrate()` runs `AL
 ### Dashboard
 
 `dashboard.html` is one self-contained file: vanilla JS, `<canvas>` rendering throughout, no libs, no CDN. Five tabs (`live`, `day`, `week`, `month`, `info`); the three archive tabs share one `<section data-tab="archive">` and call `loadArchive(name)` with different time spans.
+
+Device-pattern detection lives in `detect.js` (V3, default) and inline in `dashboard.html` (`detectRhythmicDevices`, V1/V2). V3 pipeline, see `docs/klassifikator-v3.md`:
+1. resample to ≥15 min, drop ham-band and dark carriers, average 8 valid carriers per sub-band;
+2. deviation in noise units: σ from MAD of successive differences; dips vs. the 85th percentile (undisturbed level), spikes vs. the median;
+3. NMF per polarity (smallest k reaching 85 % explained), components = fingerprint × activation;
+4. per component: 2-means on/off split, significance gate (`minOnLevel` σ), 24 h autocorrelation, short-cycle period, hour profile → `taeglich` / `taktend` / `dauer` / `sporadisch` + confidence;
+5. daily band scan on the NMF residual for weak narrow devices; spike components anti-correlated with a dip on the same band are dropped.
+Runs on Woche and Monat for the shown direction (Rx/Tx); the confidence slider filters the cached result.
 
 Key client-side details:
 - **Live waterfall** uses two offscreen canvases (one per direction). New rows are pushed via `drawImage(self, …)` to shift the existing image down 1 px, then `putImageData` for the new top row — the standard SDR waterfall trick.

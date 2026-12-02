@@ -52,6 +52,7 @@ CONFIG_PATH = os.path.join(HERE, "config.json")
 SECRET_PATH = os.path.join(HERE, ".secret")
 DB_PATH = os.path.join(HERE, "data.db")
 DASHBOARD_HTML = os.path.join(BUNDLE_DIR, "dashboard.html")
+DETECT_JS = os.path.join(BUNDLE_DIR, "detect.js")
 
 _SYSTEM = platform.system()  # "Linux" | "Darwin" | "Windows"
 
@@ -1223,6 +1224,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ("/", "/index.html"):
                 with open(DASHBOARD_HTML, "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
+
+            if u.path == "/detect.js":
+                with open(DETECT_JS, "rb") as f:
+                    return self._send(200, f.read(), "text/javascript; charset=utf-8")
 
             if u.path == "/api/info":
                 cfg = self.server.cfg

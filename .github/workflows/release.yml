@@ -47,6 +47,7 @@ jobs:
           pyinstaller --onefile \
             --name fritz-powerline-monitor \
             --add-data "dashboard.html${{ matrix.sep }}." \
+            --add-data "detect.js${{ matrix.sep }}." \
             monitor.py
           mv "dist/fritz-powerline-monitor${{ matrix.ext }}" \
              "dist/fritz-powerline-monitor-${{ matrix.name }}${{ matrix.ext }}"

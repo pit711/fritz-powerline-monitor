@@ -279,21 +279,25 @@
         <span style="color:#6e7681">Klicke in den Wasserfall, um Spektrum-Snapshot zum gewählten Zeitpunkt zu laden →</span>
       </div>
       <div id="devControls" class="wf-controls hidden" style="margin-top:10px">
-        <div class="toggle" id="devVerToggle" style="align-self:center" title="V2 filtert Amateurfunk-Notches und dauerhaft deaktivierte Träger raus">
+        <div class="toggle" id="devVerToggle" style="align-self:center" title="V2 filtert Amateurfunk-Notches und dauerhaft deaktivierte Träger raus. V3 zerlegt das Spektrum per NMF in Geräte-Fingerabdrücke und bewertet deren Zeitverhalten.">
           <button data-ver="v1">V1</button>
-          <button data-ver="v2" class="active">V2</button>
+          <button data-ver="v2">V2</button>
+          <button data-ver="v3" class="active">V3</button>
         </div>
-        <div class="toggle" id="devModeToggle" style="align-self:center">
+        <label class="dev-v3">Mind. Konfidenz
+          <input type="range" id="devConf" min="0.1" max="0.9" step="0.05" value="0.4">
+          <span class="val" data-for="dev-conf">0.40</span></label>
+        <div class="toggle dev-v12" id="devModeToggle" style="align-self:center">
           <button data-mode="normal" class="active">Normal</button>
           <button data-mode="inverted">Invertiert</button>
         </div>
-        <label>Schwelle
+        <label class="dev-v12">Schwelle
           <input type="range" id="devThr" min="0.5" max="10" step="0.5" value="2">
           <span class="val" data-for="dev-thr">2.0 dB</span></label>
-        <label>Mind. Tage
+        <label class="dev-v12">Mind. Tage
           <input type="range" id="devDays" min="1" max="7" step="1" value="2">
           <span class="val" data-for="dev-days">2</span></label>
-        <label>Mind. Dauer
+        <label class="dev-v12">Mind. Dauer
           <input type="range" id="devDur" min="15" max="240" step="15" value="30">
           <span class="val" data-for="dev-dur">30 min</span></label>
       </div>
@@ -379,6 +383,7 @@
   </section>
 </main>
 
+<script src="detect.js"></script>
 <script>
 "use strict";
 
@@ -946,7 +951,7 @@ let devDetectOn = false;
 let detectedDevices = null;
 let detectionDiag = null;
 let devMode = "normal";  // "normal" = rhythmic spikes above baseline; "inverted" = rhythmic dips below
-let devVer  = "v2";      // "v1" = raw algorithm; "v2" = skip ham-band + always-dark carriers
+let devVer  = "v3";      // "v1" = raw; "v2" = skip ham-band + always-dark carriers; "v3" = NMF (detect.js)
 
 function drawArchPing(data) {
   const c = $("archPing");
@@ -1143,8 +1148,9 @@ function drawHeat(data) {
   archGeom = { padL, padT, innerW, innerH, t0, t1, span, cols, rows, w, h,
                fMin, fMax, granularity: data.granularity || 4, axis:"y" };
 
-  if (archRangeKey === "week" && devDetectOn && detectedDevices) {
-    drawDeviceOverlay(ctx, archGeom, detectedDevices);
+  if (detectAllowed() && devDetectOn && detectedDevices) {
+    if (devVer === "v3") drawDeviceOverlayV3(ctx, archGeom, detectedDevices);
+    else drawDeviceOverlay(ctx, archGeom, detectedDevices);
   }
 }
 
@@ -1217,6 +1223,7 @@ $$("#heatDirToggle button").forEach(b => {
   b.addEventListener("click", () => {
     heatDir = b.dataset.dir;
     $$("#heatDirToggle button").forEach(x => x.classList.toggle("active", x===b));
+    if (devVer === "v3") runDetection();  // V3 analyses the shown direction
     if (archData) drawHeat(archData);
   });
 });
@@ -1499,14 +1506,95 @@ function currentDevOpts() {
   };
 }
 
+// Pattern detection needs several days: offered on Woche and Monat.
+function detectAllowed() { return archRangeKey === "week" || archRangeKey === "month"; }
+
+// V3 runs the full NMF only when data or direction change; the confidence
+// slider just filters the cached result.
+let v3Cache = { key: null, res: null };
+function runDetectionV3() {
+  const key = `${archData.from}|${archData.to}|${archData.phy.length}|${heatDir}`;
+  if (v3Cache.key !== key) {
+    v3Cache = { key, res: PlcDetect.detectDevicesV3(archData, { hamBands: HAM_BANDS, dir: heatDir }) };
+  }
+  const res = v3Cache.res;
+  const minConf = parseFloat($("devConf").value);
+  detectedDevices = res ? res.devices.filter(d => d.confidence >= minConf) : null;
+  detectionDiag = res ? Object.assign({}, res.diag, { total: res.devices.length, minConf }) : null;
+  renderDeviceResultsV3(detectedDevices, detectionDiag);
+}
+
 function runDetection() {
-  if (!(devDetectOn && archData && archRangeKey === "week")) {
+  if (!(devDetectOn && archData && detectAllowed())) {
     detectedDevices = null; detectionDiag = null; return;
   }
+  $$(".dev-v3").forEach(el => el.classList.toggle("hidden", devVer !== "v3"));
+  $$(".dev-v12").forEach(el => el.classList.toggle("hidden", devVer === "v3"));
+  if (devVer === "v3") return runDetectionV3();
   const res = detectRhythmicDevices(archData, currentDevOpts());
   detectedDevices = res ? res.devices : null;
   detectionDiag  = res ? res.diag    : null;
   renderDeviceResults(detectedDevices, detectionDiag);
+}
+
+const V3_COLORS = ["#f1c40f", "#38d0ed", "#ff7b72", "#7ee787", "#d2a8ff", "#ffa657", "#79c0ff", "#f778ba"];
+const V3_KIND = { taeglich: "täglich", taktend: "taktend", dauer: "Dauerbetrieb", sporadisch: "unregelmäßig" };
+
+function _profileBar(profile) {
+  const blocks = " ▁▂▃▄▅▆▇█";
+  const mx = Math.max(...profile, 1e-9);
+  return profile.map(v => blocks[Math.round(v / mx * 8)]).join("");
+}
+
+function renderDeviceResultsV3(devices, diag) {
+  const box = $("devResults");
+  if (!diag) { box.innerHTML = '<div style="color:#8b949e">Zu wenig Daten für V3.</div>'; return; }
+  const dirLbl = heatDir.toUpperCase();
+  const head = `<div style="color:#8b949e; margin-bottom:6px">` +
+    `${dirLbl} · V3 (NMF) · Raster ${Math.round(diag.stepSec / 60)} min · ${diag.nBands} Teilbänder · ` +
+    `${diag.excludedHam} HAM + ${diag.excludedDark} dunkle Träger ausgeblendet · ` +
+    `Dips k=${diag.dip.k} (${Math.round(diag.dip.explained * 100)} %), Spikes k=${diag.spike.k} (${Math.round(diag.spike.explained * 100)} %) · ` +
+    `${devices.length} von ${diag.total} Mustern ≥ ${diag.minConf.toFixed(2)}</div>`;
+  if (!devices.length) {
+    box.innerHTML = head + '<div style="color:#8b949e">Kein Muster über der Konfidenzschwelle — Schwelle senken.</div>';
+    return;
+  }
+  const lines = devices.map((d, i) => {
+    const col = V3_COLORS[i % V3_COLORS.length];
+    const freqs = `${d.freqLoMHz.toFixed(1)}–${d.freqHiMHz.toFixed(1)} MHz`;
+    const win = d.window && d.window.hours <= 16  // a near-all-day window says nothing
+      ? ` · meist ${String(d.window.start).padStart(2, "0")}–${String(d.window.end).padStart(2, "0")} Uhr` : "";
+    const acf = d.acf24 != null ? ` · Tagesrhythmus ${d.acf24.toFixed(2)}` : "";
+    const pol = d.polarity === "dip" ? "SNR ↓" : "SNR ↑";
+    return `<div style="margin:3px 0"><span style="color:${col}">■</span> <b>${freqs}</b> · ` +
+      `<span style="color:#d2a8ff">${d.label}</span><br>` +
+      `<span style="color:#8b949e; margin-left:14px">${pol} · ${V3_KIND[d.kind]}${win} · ` +
+      `aktiv ${Math.round(d.duty * 100)} % · ${d.runsPerDay.toFixed(1)}×/Tag${acf} · ` +
+      `Konfidenz ${Math.round(d.confidence * 100)} %</span> ` +
+      `<span title="Aktivität je Stunde 0–23 Uhr" style="font-family:monospace; color:${col}">${_profileBar(d.profile)}</span></div>`;
+  });
+  box.innerHTML = head + lines.join("");
+}
+
+function drawDeviceOverlayV3(ctx, geom, devices) {
+  if (!geom || !devices || !devices.length) return;
+  const { padL, padT, innerW, innerH, t0, t1, cols } = geom;
+  const span = Math.max(1, t1 - t0);
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  devices.forEach((dev, i) => {
+    ctx.strokeStyle = V3_COLORS[i % V3_COLORS.length];
+    const x0 = padL + innerW * dev.carrierLo / cols;
+    const x1 = padL + innerW * (dev.carrierHi + 1) / cols;
+    for (const run of dev.runs) {
+      if (run.t1 <= t0 || run.t0 >= t1) continue;
+      const a = Math.max(run.t0, t0), b = Math.min(run.t1, t1);
+      const y0 = padT + innerH * (t1 - b) / span;
+      const y1 = padT + innerH * (t1 - a) / span;
+      ctx.strokeRect(x0 + 0.5, y0 + 0.5, Math.max(2, x1 - x0 - 1), Math.max(2, y1 - y0 - 1));
+    }
+  });
+  ctx.restore();
 }
 
 $$("#devVerToggle button").forEach(b => {
@@ -1528,12 +1616,12 @@ $$("#devModeToggle button").forEach(b => {
 });
 
 // Slider hookup: update the label next to each slider, then re-run.
-["devThr","devDays","devDur"].forEach(id => {
+["devThr","devDays","devDur","devConf"].forEach(id => {
   const el = document.getElementById(id);
   if (!el) return;
   const val = document.querySelector(`[data-for="${id.replace('dev','dev-').toLowerCase()}"]`);
   const suffix = id === "devThr" ? " dB" : (id === "devDur" ? " min" : "");
-  const fmt = v => (id === "devThr" ? (+v).toFixed(1) : v) + suffix;
+  const fmt = v => (id === "devThr" ? (+v).toFixed(1) : id === "devConf" ? (+v).toFixed(2) : v) + suffix;
   if (val) val.textContent = fmt(el.value);
   el.addEventListener("input", () => {
     if (val) val.textContent = fmt(el.value);
@@ -1672,9 +1760,9 @@ async function loadArchive(rangeKey) {
   archRangeKey = rangeKey;
   // Seed the date picker the first time around.
   if ($("archDate") && !$("archDate").value) $("archDate").value = _isoDate(archSelectedDate);
-  // Week-only controls: show the device-pattern toggle; reset + hide otherwise.
+  // Week/month controls: show the device-pattern toggle; reset + hide otherwise.
   const devToggle = $("devDetectToggle");
-  if (rangeKey === "week") {
+  if (detectAllowed()) {
     devToggle.classList.remove("hidden");
   } else {
     devToggle.classList.add("hidden");
@@ -1702,7 +1790,7 @@ async function loadArchive(rangeKey) {
     else { archData = r; }
     drawArchRate(archData);
     drawArchPing(archData);
-    if (devDetectOn && archRangeKey === "week" && archData) {
+    if (devDetectOn && detectAllowed() && archData) {
       runDetection();
       $("devResults").classList.remove("hidden");
       $("devControls").classList.remove("hidden");
