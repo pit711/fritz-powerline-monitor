@@ -123,6 +123,10 @@ Device-pattern detection lives in `detect.js` (V3, default) and inline in `dashb
 6. `suggestAppliances()`: fuzzy match against `APPLIANCES` (time window, duration, cycle, duty, bandwidth) plus an "unknown" score; for daily spikes the complementary window is matched. Icons for each `id` live in `APPLIANCE_ICONS` in dashboard.html — add both together.
 Runs on Woche and Monat for the shown direction (Rx/Tx); the confidence slider filters the cached result.
 
+UI language: German is the source text; English (`?lang=en`, browser language, DE · EN link) is applied by the `UI_LANG` block at the top of the main script — exact strings in `I18N_EN`, strings with numbers via `I18N_PHRASES`, canvas text through wrapped `fillText`/`measureText`, later DOM changes via a MutationObserver. **New visible German text needs an entry there**, otherwise it stays German in the English UI. Device-supplied strings (adapter names, status) must go through `esc()` before `innerHTML`.
+
+`scripts/screenshots.mjs <url> <chrome.exe> [YYYY-MM-DD]` regenerates the README images from a running dashboard (headless Chrome via DevTools protocol, masks MACs and private IPs); use `?lang=en` in the URL.
+
 Key client-side details:
 - **Live waterfall** uses two offscreen canvases (one per direction). New rows are pushed via `drawImage(self, …)` to shift the existing image down 1 px, then `putImageData` for the new top row — the standard SDR waterfall trick.
 - **Archive heatmap** (Tag/Woche/Monat) is also a waterfall (X=freq, Y=time, newest on top), built into a `tmp` canvas at native resolution then `drawImage`-scaled.
