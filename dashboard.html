@@ -155,6 +155,16 @@
   .loc-msg { color: #8b949e; }
   .dev-card .why { display: flex; flex-wrap: wrap; gap: 4px; }
   .dev-card .why span { font-size: 11px; color: #d2a8ff; background: #1c1530; border-radius: 10px; padding: 1px 7px; }
+  /* loading animation */
+  .spinner { width: 18px; height: 18px; border: 2px solid #30363d; border-top-color: #58a6ff; border-radius: 50%;
+             display: inline-block; vertical-align: -4px; margin-right: 8px; animation: spin .8s linear infinite; }
+  .spinner.big { width: 34px; height: 34px; border-width: 3px; margin: 0 0 10px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+                     background: rgba(13,17,23,.55); backdrop-filter: blur(1px); }
+  .loading-overlay .box { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 18px 26px;
+                          text-align: center; color: #c9d1d9; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
+  .loading-inline { color: #8b949e; padding: 14px 0; }
 </style>
 </head>
 <body>
@@ -175,6 +185,7 @@
 
 <nav class="tabs" id="tabs">
   <button data-tab="live" class="active">Live</button>
+  <button data-tab="devices">Geräte</button>
   <button data-tab="day">Tag</button>
   <button data-tab="week">Woche</button>
   <button data-tab="month">Monat</button>
@@ -182,6 +193,7 @@
 </nav>
 
 <div id="errBox"></div>
+<div id="loading" class="loading-overlay hidden"><div class="box"><div class="spinner big"></div><div id="loadingText">Lade Daten …</div></div></div>
 <div id="noSpectrumNote" class="card hidden" style="margin:10px 16px 0; color:#c9d1d9">
   <b id="backendName"></b>: Dieser Adapter-Typ liefert nur Datenraten, kein Spektrum je Träger.
   Wasserfall und Geräte-Erkennung sind deshalb ausgeblendet; Datenrate und Ping werden normal aufgezeichnet.
@@ -266,7 +278,7 @@
         <span id="archWindow" style="margin-left:12px; color:#c9d1d9; font-weight:600"></span>
       </div>
     </div>
-    <div class="card">
+    <div class="card arch-extra">
       <h2>Datenrate
         <span class="right"><span id="archRangeLabel"></span></span>
       </h2>
@@ -278,7 +290,7 @@
         <span><i style="background:rgba(240,136,62,.18)"></i>Tx Min/Max-Band</span>
       </div>
     </div>
-    <div class="card">
+    <div class="card arch-extra">
       <h2>Ping
         <span class="right" id="archPingTarget"></span>
       </h2>
@@ -295,8 +307,8 @@
           <button data-dir="tx">Tx</button>
         </div>
         <div class="toggle hidden" id="devDetectToggle">
-          <button data-on="0" class="active">Geräte-Muster aus</button>
-          <button data-on="1">an</button>
+          <button data-on="0">Geräte-Muster aus</button>
+          <button data-on="1" class="active">an</button>
         </div>
         <span class="right colorbar"><span class="lo" id="archCbLo">0 dB</span><span class="gradient" id="archGradient"></span><span class="hi" id="archCbHi">50 dB</span></span>
       </h2>
@@ -345,7 +357,7 @@
       </div>
       <div id="devResults" class="hidden" style="margin-top:12px; color:#c9d1d9; font-size:12.5px;"></div>
     </div>
-    <div class="card needs-spectrum">
+    <div class="card needs-spectrum arch-extra">
       <h2>Spektrum-Snapshot
         <span class="right" id="snapMeta">– zum Anzeigen in Heatmap klicken –</span>
       </h2>
@@ -438,7 +450,7 @@ const UI_LANG = (() => {
   try { const s = localStorage.getItem("uiLang"); if (s === "de" || s === "en") return s; } catch (e) {}
   return (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
 })();
-const LOCALE = UI_LANG === "en" ? "en-GB" : LOCALE;
+const LOCALE = UI_LANG === "en" ? "en-GB" : "de-DE";
 
 const I18N_EN = {
   "Woche": "Week", "Monat": "Month", "Tag": "Day", "Heute": "Today",
@@ -522,7 +534,8 @@ const I18N_EN = {
   "deutlich darunter (typisch 30–150 Mbit/s), denn (a) nicht alle Träger sind nutzbar, (b) MAC-Overhead frisst ~20 %, (c) Halbduplex teilt Bandbreite auf RX & TX.":
     "are much lower (typically 30–150 Mbit/s), because (a) not all carriers are usable, (b) MAC overhead eats ~20 %, (c) half duplex splits the bandwidth between RX & TX.",
   "detect.js nicht geladen (Dienst neu starten?) – zeige V2.": "detect.js not loaded (restart the service?) – showing V2.",
-  "⚙ Einrichtung": "⚙ Setup", "Standort": "Location", "Breite, z. B. 48.14": "Latitude, e.g. 48.14", "Länge, z. B. 11.58": "Longitude, e.g. 11.58", "Speichern": "Save", "gespeichert ✓": "saved ✓", "gelöscht": "cleared",
+  "⚙ Einrichtung": "⚙ Setup", "Geräte": "Devices", "Letzte 7 Tage": "Last 7 days", "Lade Daten …": "Loading data …",
+  "Analysiere Geräte-Muster …": "Analysing device patterns …", "Standort": "Location", "Breite, z. B. 48.14": "Latitude, e.g. 48.14", "Länge, z. B. 11.58": "Longitude, e.g. 11.58", "Speichern": "Save", "gespeichert ✓": "saved ✓", "gelöscht": "cleared",
   "Ungefährer Standort (auf ~1 km gerundet) für Sonnenzeiten und Wetter von Open-Meteo":
     "Approximate location (rounded to ~1 km) for sun times and weather from Open-Meteo",
   "Tipp: oben bei „Standort“ Breite und Länge eintragen, dann fließen Sonnenzeiten und Wetter in die Einschätzung ein.":
@@ -1173,7 +1186,7 @@ let archData = null;
 let heatDir = "rx";  // "rx" or "tx"
 let archGeom = null;  // {padL, padT, innerW, innerH, t0, t1, n}
 let archRangeKey = null;  // "day" | "week" | "month"
-let devDetectOn = false;
+let devDetectOn = true;   // device patterns are the point of the archive views: on by default
 let detectedDevices = null;
 let detectionDiag = null;
 let devMode = "normal";  // "normal" = rhythmic spikes above baseline; "inverted" = rhythmic dips below
@@ -1734,7 +1747,7 @@ function currentDevOpts() {
 }
 
 // Pattern detection needs several days: offered on Woche and Monat.
-function detectAllowed() { return archRangeKey === "week" || archRangeKey === "month"; }
+function detectAllowed() { return archRangeKey === "week" || archRangeKey === "month" || archRangeKey === "devices"; }
 
 // V3 runs the full NMF only when data or direction change; the confidence
 // slider just filters the cached result.
@@ -1998,7 +2011,26 @@ function _parseIso(s) {
 }
 
 // Compute [from, to, label, maxBuckets] for a given rangeKey anchored at date.
+// Loading animation: overlay while archive/info data is fetched (can take
+// several seconds for a week of spectra). Nested calls are counted.
+let loadingDepth = 0;
+function showLoading(text) {
+  loadingDepth++;
+  $("loadingText").textContent = tr(text || "Lade Daten …");
+  $("loading").classList.remove("hidden");
+}
+function hideLoading() {
+  loadingDepth = Math.max(0, loadingDepth - 1);
+  if (!loadingDepth) $("loading").classList.add("hidden");
+}
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+
 function _computeArchRange(rangeKey, date) {
+  if (rangeKey === "devices") {
+    // rolling 7 days: enough days for daily rhythms, independent of the calendar week
+    const to = Math.floor(Date.now() / 1000);
+    return { from: to - 7 * 86400, to, label: "Letzte 7 Tage", max_b: 800 };
+  }
   const d = new Date(date);
   d.setHours(0,0,0,0);
   if (rangeKey === "day") {
@@ -2054,8 +2086,17 @@ $("archDate")?.addEventListener("change", ev => {
   loadArchive(archRangeKey);
 });
 
+let archSeq = 0;   // only the latest request may draw (tab + date clicks can overlap)
 async function loadArchive(rangeKey) {
+  const seq = ++archSeq;
   archRangeKey = rangeKey;
+  const devicesView = rangeKey === "devices";
+  // Devices tab: cards first, only the waterfall below; no calendar navigation.
+  $("archNavCard").classList.toggle("hidden", devicesView);
+  $$(".arch-extra").forEach(el => el.classList.toggle("hidden", devicesView));
+  const heatCanvas = $("archHeat"), res = $("devResults");
+  if (devicesView) heatCanvas.parentElement.insertBefore(res, heatCanvas);
+  else if (res.previousElementSibling !== $("devControls")) $("devControls").after(res);
   // Seed the date picker the first time around.
   if ($("archDate") && !$("archDate").value) $("archDate").value = _isoDate(archSelectedDate);
   // Week/month controls: show the device-pattern toggle; reset + hide otherwise.
@@ -2064,11 +2105,9 @@ async function loadArchive(rangeKey) {
     devToggle.classList.remove("hidden");
   } else {
     devToggle.classList.add("hidden");
-    devDetectOn = false;
     detectedDevices = null; detectionDiag = null;
     $("devResults").classList.add("hidden");
     $("devControls").classList.add("hidden");
-    $$("#devDetectToggle button").forEach((x, i) => x.classList.toggle("active", i === 0));
   }
   const { from, to, label, max_b } = _computeArchRange(rangeKey, archSelectedDate);
   const now = Math.floor(Date.now()/1000);
@@ -2082,16 +2121,21 @@ async function loadArchive(rangeKey) {
     drawArchRate(null); drawArchPing(null); drawHeat(null); drawSnap(null);
     return;
   }
+  showLoading("Lade Daten …");
   try {
     const [r] = await Promise.all([
       fetch(`/api/range?from=${from}&to=${clampedTo}&max_buckets=${max_b}`).then(r=>r.json()),
       loadArchWeather(from, clampedTo),
     ]);
+    if (seq !== archSeq) return;   // a newer tab/date request took over
     if (r.empty){ archData = null; }
     else { archData = r; }
     drawArchRate(archData);
     drawArchPing(archData);
     if (devDetectOn && detectAllowed() && archData) {
+      $("loadingText").textContent = tr("Analysiere Geräte-Muster …");
+      await nextFrame();             // let the overlay paint before the ~1 s analysis
+      if (seq !== archSeq) return;
       runDetection();
       $("devResults").classList.remove("hidden");
       $("devControls").classList.remove("hidden");
@@ -2100,6 +2144,8 @@ async function loadArchive(rangeKey) {
     drawSnap(null);
   } catch (e){
     $("errBox").innerHTML = `<div class="err">Fehler: ${esc(e.message)}</div>`;
+  } finally {
+    hideLoading();
   }
 }
 
@@ -2149,8 +2195,9 @@ function statusPill(text, kind) {
 
 async function loadInfo() {
   let d;
+  showLoading("Lade Daten …");
   try {
-    d = await fetch("/api/insights").then(r=>r.json());
+    d = await fetch("/api/insights").then(r=>r.json()).finally(hideLoading);
   } catch (e) {
     $("errBox").innerHTML = `<div class="err">Insights laden fehlgeschlagen: ${esc(e.message)}</div>`;
     return;

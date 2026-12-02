@@ -39,6 +39,9 @@
   .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
   .big { font-size: 40px; text-align: center; }
   .hidden { display: none !important; }
+  .spinner { width: 16px; height: 16px; border: 2px solid #30363d; border-top-color: #58a6ff; border-radius: 50%;
+             display: inline-block; vertical-align: -3px; margin-right: 8px; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -240,6 +243,8 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 }
+// Busy text with a spinner (search, connection test, saving).
+function busy(el, text) { el.innerHTML = `<span class="spinner"></span>${esc(text)}`; }
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function renderBackends() {
@@ -286,7 +291,7 @@ function updateNav() {
 $("backBtn").addEventListener("click", () => showStep(Math.max(0, step - 1)));
 $("nextBtn").addEventListener("click", async () => {
   if (step < 2) return showStep(step + 1);
-  $("saveMsg").textContent = t("saving"); $("saveMsg").className = "hint";
+  busy($("saveMsg"), t("saving")); $("saveMsg").className = "hint";
   try {
     await api("/api/setup/save", connBody({
       local_mac: $("localSel").value, remote_mac: $("remoteSel").value,
@@ -303,7 +308,7 @@ function connBody(extra = {}) {
 }
 
 $("scanBtn").addEventListener("click", async () => {
-  $("scanMsg").textContent = t("scanning"); $("scanList").innerHTML = "";
+  busy($("scanMsg"), t("scanning")); $("scanList").innerHTML = "";
   $("scanBtn").disabled = true;
   try {
     const r = await api("/api/setup/scan", { backend: chosen });
@@ -320,7 +325,7 @@ $("scanBtn").addEventListener("click", async () => {
 });
 
 $("testBtn").addEventListener("click", async () => {
-  $("testMsg").textContent = t("testing"); $("testMsg").className = "hint";
+  busy($("testMsg"), t("testing")); $("testMsg").className = "hint";
   $("pairBox").classList.add("hidden"); tested = null; updateNav();
   try {
     const r = await api("/api/setup/test", connBody());
@@ -345,7 +350,7 @@ $("geoBtn").addEventListener("click", () => {
 });
 
 $("nbBtn").addEventListener("click", async () => {
-  $("nbList").innerHTML = "…";
+  busy($("nbList"), "…");
   try {
     const r = await api("/api/setup/neighbors");
     $("nbList").innerHTML = "";
@@ -374,7 +379,7 @@ async function discover() {
   if (discovering) return;
   if (state.needs_token && !$("token").value.trim()) { $("discMsg").textContent = t("disc_need_token"); return; }
   discovering = true;
-  $("discBtn").disabled = true; $("discList").innerHTML = ""; $("discMsg").textContent = t("disc_run");
+  $("discBtn").disabled = true; $("discList").innerHTML = ""; busy($("discMsg"), t("disc_run"));
   try {
     const r = await api("/api/setup/discover");
     const items = r.found || [];

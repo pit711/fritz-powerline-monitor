@@ -853,12 +853,31 @@ def fetch_range(conn, t_from, t_to, max_buckets=600, include_spectrum=True):
         add_ping(b, pa, w=w, pmin=pn, pmax=pm)
 
     # ingest live (give precedence to live where overlap exists by adding regardless)
+    # Spectra: decoding is the expensive part (~47 000 live samples per day).
+    # For wide buckets a time-spread subsample of about SPEC_PER_BUCKET samples
+    # per bucket gives the same mean within noise; each kept sample stands for
+    # the skipped ones via its weight. Rates/ping still use every sample.
+    SPEC_PER_BUCKET = 8
+    spacing = target_bucket / SPEC_PER_BUCKET
+    last_kept, kept, total = {}, [], {}
     for r in live_rows:
         ts, rx, tx, _g, _n, _rm, _tm, blob, ping = r
         b = (ts // target_bucket) * target_bucket
         add_phy(b, rx, tx, w=1)
-        add_spec(b, blob, _n, _g, _rm, _tm)
         add_ping(b, ping, w=1)
+        if blob is None:
+            continue
+        total[b] = total.get(b, 0) + 1
+        prev = last_kept.get(b)
+        if prev is None or ts - prev >= spacing:
+            last_kept[b] = ts
+            kept.append((b, r))
+    n_kept = {}
+    for b, _ in kept:
+        n_kept[b] = n_kept.get(b, 0) + 1
+    for b, r in kept:
+        _ts, _rx, _tx, _g, _n, _rm, _tm, blob, _p = r
+        add_spec(b, blob, _n, _g, _rm, _tm, w=total[b] / n_kept[b])
 
     if not bk:
         return None

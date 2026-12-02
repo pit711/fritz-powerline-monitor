@@ -1,0 +1,34 @@
+// Run: node --test tests/
+// Smoke test: the dashboard's main script must start in both UI languages.
+// (A self-reference in the LOCALE constant once killed the whole page in
+// German browsers while English ones worked.)
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const html = fs.readFileSync(path.join(__dirname, "..", "dashboard.html"), "utf8");
+const main = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])[0];
+const langBlock = main.slice(main.indexOf("const UI_LANG"), main.indexOf("if (UI_LANG === \"en\")"));
+
+for (const [navLang, expect] of [["de-DE", "de-DE"], ["en-US", "en-GB"]]) {
+  test(`language block initialises for browser language ${navLang}`, () => {
+    const env = {
+      location: { search: "" },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      navigator: { language: navLang },
+    };
+    const fn = new Function("location", "localStorage", "navigator",
+      `${langBlock}; return { UI_LANG, LOCALE, tr: typeof tr };`);
+    const r = fn(env.location, env.localStorage, env.navigator);
+    assert.strictEqual(r.LOCALE, expect);
+    assert.strictEqual(r.tr, "function");
+  });
+}
+
+test("every visible German string used as a key is unique (no silent overrides)", () => {
+  const keys = [...langBlock.matchAll(/^\s+"([^"]+)":/gm)].map(m => m[1]);
+  const dup = keys.filter((k, i) => keys.indexOf(k) !== i);
+  assert.deepStrictEqual(dup, []);
+});
