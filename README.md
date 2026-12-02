@@ -15,7 +15,7 @@ Polls the adapter's hidden `/net/plc_json.lua` endpoint to read the per-carrier 
 
 - **Live mode** — spectrum + SDR-style waterfall + PHY rate + ICMP ping, pushed to the browser via Server-Sent Events.
 - **Tag / Woche / Monat archive views** with phy/ping time series and a frequency × time waterfall heatmap. Click anywhere in the waterfall to load the spectrum snapshot at that moment.
-- **Rhythmic-device detection** on the Woche tab. Scans the week's Rx heatmap for carriers whose activity (or inactivity, in *Invertiert* mode) repeats at the same time of day on ≥N of the 7 days. Finds timer-driven consumers like aquarium lighting, night-storage heaters or always-on noise sources. Thresholds (dB / min days / min duration) are live-adjustable; V2 masks out amateur-band notches and permanently-disabled carriers so they don't pollute the list.
+- **Rhythmic-device detection** on the Woche tab. Scans the week's Rx heatmap for carriers whose activity (or inactivity, in *Invertiert* mode) repeats at the same time of day on ≥N of the 7 days. Finds timer-driven consumers like aquarium lighting, night-storage heaters or always-on noise sources. Thresholds (dB / min days / min duration) are live-adjustable; V2 masks out amateur-band notches and permanently-disabled carriers.
 - **Tiered storage** — full-resolution samples for the last ~25 h, then 5-minute buckets for 30 days. Daily rollup keeps total DB size under ~40 MB.
 - **Compact spectrum codec** — uint16 + zlib, ~960 B per sample (vs. ~10 KB JSON).
 - **Amateur-radio band overlay** — 160 m … 6 m bands labelled in every spectrum view, shows the regulatory notches.
@@ -114,5 +114,5 @@ HomePlug AV2 is OFDM over the AC mains in 1.8–67 MHz with adaptive bit-loading
 
 This project is free and open-source. Tips:
 
-- ☕ **Ko-fi:** https://ko-fi.com/711it
-- 💸 **PayPal:** https://paypal.me/711IT
+- **Ko-fi:** https://ko-fi.com/711it
+- **PayPal:** https://paypal.me/711IT
