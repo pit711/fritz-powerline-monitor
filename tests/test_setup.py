@@ -90,6 +90,26 @@ class SetupHttp(unittest.TestCase):
         self.assertIn("backends", st)
 
 
+class Discover(unittest.TestCase):
+    def test_merges_sources_dedupes_and_ranks_powerline_first(self):
+        saved = (monitor._discover_avm, monitor._discover_devolo, monitor._discover_l2)
+        monitor._discover_avm = lambda: [{"backend": "avm", "host": "192.0.2.1", "label": "FRITZ!Box 7590", "kind": "other"},
+                                         {"backend": "avm", "host": "192.0.2.30", "label": "FRITZ!Powerline 540E", "kind": "powerline"}]
+        monitor._discover_devolo = lambda: []
+        monitor._discover_l2 = lambda name: ([{"backend": name, "iface": "eth0", "mac": "AA:00:00:00:00:09",
+                                               "label": f"{name} adapter", "kind": "powerline"}])
+        try:
+            r = monitor.setup_discover()
+        finally:
+            monitor._discover_avm, monitor._discover_devolo, monitor._discover_l2 = saved
+        backends = [f["backend"] for f in r["found"]]
+        self.assertEqual(backends[0], "avm")               # FRITZ!Powerline first
+        self.assertEqual(r["found"][0]["label"], "FRITZ!Powerline 540E")
+        self.assertIn("qca", backends)
+        self.assertNotIn("homeplug", backends)             # same MAC as the qca hit
+        self.assertEqual(r["found"][-1]["kind"], "other")  # router last
+
+
 class SetupSave(unittest.TestCase):
     def test_save_encrypts_password_and_starts_collecting(self):
         with tempfile.TemporaryDirectory() as d:

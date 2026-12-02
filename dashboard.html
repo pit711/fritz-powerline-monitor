@@ -328,17 +328,17 @@
           <button id="locSave" type="button">Speichern</button>
           <span id="locMsg" class="loc-msg"></span>
         </span>
-        <div class="toggle dev-v12" id="devModeToggle" style="align-self:center">
+        <div class="toggle dev-v12 hidden" id="devModeToggle" style="align-self:center">
           <button data-mode="normal" class="active">Normal</button>
           <button data-mode="inverted">Invertiert</button>
         </div>
-        <label class="dev-v12">Schwelle
+        <label class="dev-v12 hidden">Schwelle
           <input type="range" id="devThr" min="0.5" max="10" step="0.5" value="2">
           <span class="val" data-for="dev-thr">2.0 dB</span></label>
-        <label class="dev-v12">Mind. Tage
+        <label class="dev-v12 hidden">Mind. Tage
           <input type="range" id="devDays" min="1" max="7" step="1" value="2">
           <span class="val" data-for="dev-days">2</span></label>
-        <label class="dev-v12">Mind. Dauer
+        <label class="dev-v12 hidden">Mind. Dauer
           <input type="range" id="devDur" min="15" max="240" step="15" value="30">
           <span class="val" data-for="dev-dur">30 min</span></label>
       </div>
@@ -524,8 +524,8 @@ const I18N_EN = {
   "⚙ Einrichtung": "⚙ Setup", "Standort": "Location", "Breite, z. B. 48.14": "Latitude, e.g. 48.14", "Länge, z. B. 11.58": "Longitude, e.g. 11.58", "Speichern": "Save", "gespeichert ✓": "saved ✓", "gelöscht": "cleared",
   "Ungefährer Standort (auf ~1 km gerundet) für Sonnenzeiten und Wetter von Open-Meteo":
     "Approximate location (rounded to ~1 km) for sun times and weather from Open-Meteo",
-  "Tipp: Standort eintragen (unten), dann fließen Sonnenzeiten und Wetter in die Einschätzung ein.":
-    "Tip: enter your location (below) so sun times and weather inform the guesses.",
+  "Tipp: oben bei „Standort“ Breite und Länge eintragen, dann fließen Sonnenzeiten und Wetter in die Einschätzung ein.":
+    "Tip: enter latitude and longitude at “Location” above so sun times and weather inform the guesses.",
 };
 
 // Substring replacements for strings that contain numbers. Longer, more
@@ -585,9 +585,11 @@ if (UI_LANG === "en") {
       if (t !== root.textContent) root.textContent = t;
       return;
     }
-    if (root.nodeType !== 1 || SKIP.test(root.tagName)) return;
+    if (root.nodeType !== 1) return;
+    // attributes first: <input> has no text children but a placeholder/title
     if (root.title) { const t = tr(root.title); if (t !== root.title) root.title = t; }
     if (root.placeholder) { const t = tr(root.placeholder); if (t !== root.placeholder) root.placeholder = t; }
+    if (SKIP.test(root.tagName)) return;
     for (const c of root.childNodes) translateTree(c);
   };
   const start = () => {
@@ -1809,7 +1811,7 @@ function applianceIcon(id) {
 function contextLine(diag) {
   const c = diag && diag.context;
   if (!c || !c.location)
-    return '<div style="color:#d29922; margin-bottom:8px">Tipp: Standort eintragen (unten), dann fließen Sonnenzeiten und Wetter in die Einschätzung ein.</div>';
+    return '<div style="color:#d29922; margin-bottom:8px">Tipp: oben bei „Standort“ Breite und Länge eintragen, dann fließen Sonnenzeiten und Wetter in die Einschätzung ein.</div>';
   const h = (archWeather && archWeather.hourly) || [];
   const temps = h.map(x => x.temp).filter(v => v != null);
   const avg = temps.length ? (temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1) : null;

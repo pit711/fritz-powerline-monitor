@@ -57,6 +57,12 @@
   <!-- 1: adapter type -->
   <section data-step="0">
     <div class="card">
+      <h2 data-t="disc_h"></h2>
+      <div id="discMsg" class="hint"></div>
+      <div class="choices" id="discList" style="margin-top:10px"></div>
+      <button class="sec" id="discBtn" style="margin-top:12px" data-t="disc_again"></button>
+    </div>
+    <div class="card">
       <h2 data-t="type_h"></h2>
       <div class="hint" data-t="type_hint"></div>
       <div class="choices" id="backendChoices" style="margin-top:12px"></div>
@@ -149,7 +155,14 @@ const TXT = {
   token_h: { de: "Einrichtungscode", en: "Setup code" },
   token_hint: { de: "Du bist nicht am Rechner, auf dem der Monitor läuft. Den Code findest du im Programmfenster bzw. im Log (Zeile „setup code“).",
                 en: "You are not on the machine running the monitor. The code is shown in the program window / log (line “setup code”)." },
-  type_h: { de: "1. Welche Powerline-Adapter hast du?", en: "1. Which powerline adapters do you have?" },
+  disc_h: { de: "1. Gefundene Powerline-Adapter", en: "1. Powerline adapters found" },
+  disc_run: { de: "Suche im Netzwerk … (FRITZ!, devolo, Qualcomm/HomePlug – bis zu 30 s)", en: "Searching the network … (FRITZ!, devolo, Qualcomm/HomePlug – up to 30 s)" },
+  disc_none: { de: "Kein Powerline-Adapter gefunden. Wähle den Typ unten selbst und gib die Adresse von Hand ein.", en: "No powerline adapter found. Choose the type below and enter the address manually." },
+  disc_pick: { de: "Klicke auf deinen Adapter:", en: "Click your adapter:" },
+  disc_again: { de: "Erneut suchen", en: "Search again" },
+  disc_other: { de: "anderes Gerät", en: "other device" },
+  disc_need_token: { de: "Bitte zuerst den Einrichtungscode eingeben.", en: "Please enter the setup code first." },
+  type_h: { de: "Oder Typ selbst wählen", en: "Or choose the type yourself" },
   type_hint: { de: "Spektrum, Wasserfall und Geräte-Erkennung gibt es nur bei FRITZ! und Qualcomm-Chips.",
                en: "Spectrum, waterfall and device detection need FRITZ! or Qualcomm-based adapters." },
   spectrum: { de: "Spektrum", en: "Spectrum" }, rates: { de: "nur Datenraten", en: "rates only" },
@@ -356,6 +369,39 @@ $("autoBtn").addEventListener("click", async () => {
   catch (e) { $("autoMsg").textContent = e.message; }
 });
 
+let discovering = false;
+async function discover() {
+  if (discovering) return;
+  if (state.needs_token && !$("token").value.trim()) { $("discMsg").textContent = t("disc_need_token"); return; }
+  discovering = true;
+  $("discBtn").disabled = true; $("discList").innerHTML = ""; $("discMsg").textContent = t("disc_run");
+  try {
+    const r = await api("/api/setup/discover");
+    const items = r.found || [];
+    const pl = items.filter(f => f.kind === "powerline");
+    $("discMsg").textContent = pl.length ? t("disc_pick") : t("disc_none");
+    for (const f of items) {
+      const b = state.backends.find(x => x.name === f.backend) || {};
+      const d = document.createElement("div");
+      d.className = "choice";
+      const tags = [b.has_spectrum ? `<span class="tag g">${t("spectrum")}</span>` : `<span class="tag y">${t("rates")}</span>`];
+      if (f.kind !== "powerline") tags.push(`<span class="tag r">${t("disc_other")}</span>`);
+      d.innerHTML = `<b>${esc(f.label)}</b><span class="mono hint">${esc(f.host || f.iface || "")}</span><br>${tags.join("")}`;
+      d.addEventListener("click", () => {
+        chosen = f.backend; tested = null;
+        if (f.host) $("host").value = f.host;
+        if (f.iface) $("iface").value = f.iface;
+        renderBackends(); showStep(1);
+        if (f.host) $("password").focus();
+      });
+      $("discList").appendChild(d);
+    }
+  } catch (e) { $("discMsg").textContent = e.message; }
+  discovering = false; $("discBtn").disabled = false;
+}
+$("discBtn").addEventListener("click", discover);
+$("token").addEventListener("change", () => { if (!$("discList").children.length) discover(); });
+
 (async () => {
   state = await fetch("/api/setup/state").then(r => r.json());
   const c = state.current;
@@ -372,6 +418,7 @@ $("autoBtn").addEventListener("click", async () => {
   if (!state.configured && !LANG) LANG = c.language || "en";
   applyLang();
   showStep(0);
+  discover();   // look for adapters right away
 })();
 </script>
 </body>

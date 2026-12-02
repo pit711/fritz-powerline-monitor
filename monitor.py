@@ -1208,6 +1208,8 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n) or b"{}")
         rt = self.server.runtime
         try:
+            if path == "/api/setup/discover":
+                return self._send(200, setup_discover())
             if path == "/api/setup/scan":
                 return self._send(200, setup_scan(body))
             if path == "/api/setup/test":
@@ -1481,6 +1483,77 @@ def _setup_cfg(body, base):
     else:
         cfg["password"] = None
     return cfg
+
+
+def _discover_avm():
+    found, ips = [], {}
+    for h in _scan_fritz_hosts():
+        host, label = h["host"], h.get("label") or "FRITZ!"
+        try:
+            ip = socket.gethostbyname(host)
+        except OSError:
+            ip = host
+        if ip in ips:  # fritz.powerline and its IP are the same device
+            continue
+        ips[ip] = True
+        kind = "powerline" if "powerline" in label.lower() else "other"
+        found.append({"backend": "avm", "host": ip, "label": label, "kind": kind})
+    return found
+
+
+def _discover_devolo():
+    from backends.devolo import mdns_query
+    return [{"backend": "devolo", "host": s["ip"], "mac": s.get("mac"), "kind": "powerline",
+             "label": "devolo (" + (s.get("mac") or s["ip"]) + ")"} for s in mdns_query(timeout=2.0)]
+
+
+def _discover_l2(name):
+    """Raw-Ethernet discovery on every interface that is up (Linux + root only)."""
+    if not (_SYSTEM == "Linux" and hasattr(os, "geteuid") and os.geteuid() == 0):
+        return []
+    from backends.l2 import default_iface  # noqa: F401  (import check: Linux-only module parts)
+    out = []
+    for iface in sorted(os.listdir("/sys/class/net")):
+        if iface == "lo":
+            continue
+        try:
+            with open(f"/sys/class/net/{iface}/operstate") as f:
+                if f.read().strip() != "up":
+                    continue
+            cfg = dict(DEFAULT_CONFIG, backend=name, iface=iface, local_mac=None, remote_mac=None)
+            for a in backend_class(name)(cfg).discover():
+                if a.get("local"):
+                    out.append({"backend": name, "iface": iface, "mac": a.get("mac"), "kind": "powerline",
+                                "label": f"{a.get('model') or a.get('name') or name} ({a.get('mac')}) via {iface}"})
+        except Exception as e:  # no adapter on this NIC is the normal case
+            log("setup", f"{name} discovery on {iface}: {e}")
+    return out
+
+
+def setup_discover():
+    """Look for powerline adapters with every method at once.
+
+    AVM web UI probe of the local subnet, devolo mDNS and — on Linux as root —
+    Qualcomm/HomePlug management messages on each interface. Returns
+    {"found": [{backend, host|iface, label, kind}], "errors": [...]}; kind is
+    "powerline" or "other" (e.g. a FRITZ!Box router, shown but not preselected).
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = {"avm": _discover_avm, "devolo": _discover_devolo,
+            "qca": lambda: _discover_l2("qca"), "homeplug": lambda: _discover_l2("homeplug")}
+    found, errors = [], []
+    with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        futs = {name: ex.submit(fn) for name, fn in jobs.items()}
+        for name, fut in futs.items():
+            try:
+                found.extend(fut.result(timeout=90))
+            except Exception as e:
+                errors.append(f"{name}: {e}")
+    # the same Qualcomm adapter answers both qca and homeplug: keep the richer one
+    qca_macs = {f.get("mac") for f in found if f["backend"] == "qca"}
+    found = [f for f in found if not (f["backend"] == "homeplug" and f.get("mac") in qca_macs)]
+    found.sort(key=lambda f: (f["kind"] != "powerline", f["backend"] != "avm", f["label"]))
+    return {"found": found, "errors": errors}
 
 
 def setup_scan(body):
