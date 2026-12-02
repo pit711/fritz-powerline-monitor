@@ -18,11 +18,11 @@ Polls the adapter's hidden `/net/plc_json.lua` endpoint to read the per-carrier 
 - **Rhythmic-device detection** on the Woche tab. Scans the week's Rx heatmap for carriers whose activity (or inactivity, in *Invertiert* mode) repeats at the same time of day on ≥N of the 7 days. Finds timer-driven consumers like aquarium lighting, night-storage heaters or always-on noise sources. Thresholds (dB / min days / min duration) are live-adjustable; V2 masks out amateur-band notches and permanently-disabled carriers so they don't pollute the list.
 - **Tiered storage** — full-resolution samples for the last ~25 h, then 5-minute buckets for 30 days. Daily rollup keeps total DB size under ~40 MB.
 - **Compact spectrum codec** — uint16 + zlib, ~960 B per sample (vs. ~10 KB JSON).
-- **Amateur-radio band overlay** — 160 m … 6 m bands labelled in every spectrum view, makes the regulatory notches visible at a glance.
+- **Amateur-radio band overlay** — 160 m … 6 m bands labelled in every spectrum view, shows the regulatory notches.
 - **Info tab** with adapter details, SNR statistics, time-window aggregates, notch detection, and a primer on how HomePlug AV2 works.
 - **Cross-platform setup wizard** (Linux / macOS / Windows PowerShell) — asks for language (English / Deutsch), parallel-scans the local /24 for FRITZ devices, validates the login against the device with a retry loop on bad passwords, lets you pick between multiple locals/remotes if `ListAdapters` returns more than one, and stores the password encrypted (scrypt + HMAC-SHA256, machine-bound).
 
-No build step, no JS framework, no external Python dependencies — just `python3` and the system `ping` binary.
+No build step, no JS framework, no external Python dependencies — only `python3` and the system `ping` binary.
 
 ## Tested with
 
@@ -104,15 +104,15 @@ Edit `config.json` and `systemctl restart fritz-powerline` to apply.
 - The HTTP server binds `0.0.0.0` by default — anyone on your LAN can read the dashboard. Set `bind_addr` to `127.0.0.1` if you want to restrict it and reverse-proxy with auth.
 - ICMP ping requires either root or `CAP_NET_RAW` on the `ping` binary.
 
-## How it works
+## Architecture
 
-See [CLAUDE.md](./CLAUDE.md) for a pointed architecture brief: the spectrum codec, SNR scaling formula, frequency mapping, and the live-vs-arch read merge. It's written for AI coding assistants but humans benefit too.
+See [CLAUDE.md](./CLAUDE.md) for the architecture brief: the spectrum codec, SNR scaling formula, frequency mapping, and the live-vs-arch read merge.
 
-In short: HomePlug AV2 is OFDM over the AC mains in 1.8–67 MHz with adaptive bit-loading per carrier. The chip exposes per-carrier SNR (Min/Max/Mean across 6 AC-synchronous time slots) and a target carrier count. Each FRITZ poll yields ~672 carrier values per direction × 3 statistics; we re-scale them to dB the same way the AVM webui does and visualise the result.
+HomePlug AV2 is OFDM over the AC mains in 1.8–67 MHz with adaptive bit-loading per carrier. The chip exposes per-carrier SNR (Min/Max/Mean across 6 AC-synchronous time slots) and a target carrier count. Each FRITZ poll yields ~672 carrier values per direction × 3 statistics; we re-scale them to dB the same way the AVM webui does and visualise the result.
 
 ## Support
 
-This project is free and open-source. If it's useful to you, a small tip keeps it going:
+This project is free and open-source. Tips:
 
 - ☕ **Ko-fi:** https://ko-fi.com/711it
 - 💸 **PayPal:** https://paypal.me/711IT
