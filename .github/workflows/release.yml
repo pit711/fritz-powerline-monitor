@@ -9,7 +9,7 @@ on:
       tag:
         description: "Tag to cut the release under (e.g. v0.1-beta)"
         required: false
-        default: "v0.1-beta"
+        default: "v0.2.0-beta"
 
 jobs:
   build:
@@ -55,6 +55,10 @@ jobs:
              "dist/fritz-powerline-monitor-${{ matrix.name }}${{ matrix.ext }}"
           ls -la dist/
 
+      - name: Smoke test (binary starts, bundled modules import)
+        shell: bash
+        run: ./dist/fritz-powerline-monitor-${{ matrix.name }}${{ matrix.ext }} --help
+
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.name }}
@@ -91,29 +95,36 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.tag.outputs.tag }}"
-          cat > /tmp/notes.md <<'EOF'
-          First public beta. Pre-built single-file binaries for Windows, macOS and Linux — no Python runtime required.
+          # Release notes = the CHANGELOG.md section of this version + install notes.
+          VER="${TAG#v}"
+          awk -v ver="$VER" '
+            $0 ~ "^## \\[" ver "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}
+          ' CHANGELOG.md > /tmp/notes.md
+          if [ ! -s /tmp/notes.md ]; then echo "No CHANGELOG.md section for ${VER}" >&2; exit 1; fi
+          cat >> /tmp/notes.md <<'EOF'
 
           ## Install
-          1. Download the binary for your OS below and drop it in a **user-writable folder** (the app creates `config.json`, `.secret` and `data.db` next to itself on first run).
-          2. Run it — the interactive setup wizard launches automatically.
-             - `fritz-powerline-monitor-windows.exe`
-             - `./fritz-powerline-monitor-macos` (may need `chmod +x` and a right-click → Open to bypass Gatekeeper once)
-             - `./fritz-powerline-monitor-linux` (may need `chmod +x`)
-          3. Open `http://localhost:8089/` in a browser.
+          1. Download the binary for your system below into a **user-writable folder** (it keeps `config.json`, `.secret` and `data.db` next to itself).
+          2. Start it. Your browser opens the setup page, which finds your adapters and starts the monitor.
+             - Windows: `fritz-powerline-monitor-windows.exe`
+             - macOS: `./fritz-powerline-monitor-macos` (`chmod +x`, then right-click → Open once for Gatekeeper)
+             - Linux: `./fritz-powerline-monitor-linux` (`chmod +x`; run as root for Qualcomm/HomePlug adapters)
+          3. Dashboard: `http://localhost:8089/`. On a headless server open `http://<server-ip>:8089/setup` and enter the setup code from the log.
 
-          ## Notes
-          - Windows Defender / SmartScreen occasionally flags unsigned PyInstaller binaries on first run. If you built from source you can reproduce the binary bit-for-bit via the `Build standalone binaries` workflow.
-          - Existing systemd-based installs on Linux keep working with `python3 monitor.py`; the binary is an alternative, not a replacement.
-          - This is a **beta**: the storage schema, config format and setup wizard behaviour may still change.
+          Unsigned PyInstaller binaries are sometimes flagged by SmartScreen/Defender on first run; you can rebuild them from source with this workflow.
           EOF
+          PRE=""
+          case "$TAG" in *-*) PRE="--prerelease";; esac
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" artifacts/* --clobber
+            gh release edit "$TAG" --notes-file /tmp/notes.md
           else
             gh release create "$TAG" \
               --title "$TAG" \
-              --prerelease \
+              $PRE \
               --notes-file /tmp/notes.md \
               artifacts/*
           fi

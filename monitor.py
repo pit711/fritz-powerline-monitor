@@ -333,7 +333,7 @@ def log(tag, msg):
 
 
 SERVICE_START_TS = int(time.time())
-APP_VERSION = "2.1"
+APP_VERSION = "0.2.0-beta"  # keep in sync with the git tag and CHANGELOG.md
 
 # Amateur bands inside HomePlug 1.8–68 MHz (informational, mirrored in JS).
 HAM_BANDS = [
@@ -1164,7 +1164,7 @@ def fetch_snapshot(conn, ts):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "FritzPlcMonitor/2.0"
+    server_version = f"PowerlineMonitor/{APP_VERSION}"
 
     def log_message(self, *a, **k): pass
 
