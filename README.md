@@ -3,7 +3,7 @@
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/711it)
 [![PayPal](https://img.shields.io/badge/PayPal-tip-00457C?logo=paypal&logoColor=white)](https://paypal.me/711IT)
 
-Real-time spectrum + link quality monitor for powerline adapters — AVM **FRITZ!Powerline**, Qualcomm-based (TP-Link, Netgear, devolo dLAN), Broadcom-based and devolo Magic (G.hn) — with a self-contained web dashboard.
+Real-time spectrum + link quality monitor for powerline adapters — AVM **FRITZ!Powerline** and Qualcomm-based adapters (TP-Link, Netgear, devolo dLAN) — with a self-contained web dashboard.
 
 For FRITZ! adapters it polls the hidden `/net/plc_json.lua` endpoint to read the per-carrier SNR (the same data shown in the official AVM webui's "Powerline-Spektrum" view), for Qualcomm chips it reads the tone map via HomePlug management messages; it aggregates everything into a tiered SQLite store, and renders an SDR-style waterfall + line charts in the browser.
 
@@ -39,9 +39,9 @@ The protocol should also work on the 1240E / 1260E / 546E and similar HomePlug A
 
 ## Supported adapters
 
-One backend per protocol (`"backend"` in `config.json`, chosen in the setup wizard). Only AVM and Qualcomm chips expose per-carrier data, so waterfall and device detection need one of those; Broadcom and G.hn adapters get PHY-rate and ping history. US (60 Hz) and EU (50 Hz) mains are both handled (`mains_hz`). Details and sources: [docs/multi-vendor-plan.md](docs/multi-vendor-plan.md).
+The waterfall and the device detection need per-carrier data, which only AVM FRITZ!Powerline and Qualcomm-based adapters expose. The table lists only those. US (60 Hz) and EU (50 Hz) mains are both handled (`mains_hz`); the adapter type is chosen in the setup wizard (`"backend"` in `config.json`).
 
-The product links are Amazon affiliate links (amazon.de). They help fund the project, and the price stays the same for you. Pictures are Amazon product images. This project is not affiliated with AVM, TP-Link, Netgear or devolo.
+The product links are Amazon affiliate links (amazon.de). They help fund the project, and the price stays the same for you. Pictures are Amazon product images. This project is not affiliated with AVM or TP-Link.
 
 | | Adapter | Backend | Data | Pro | Con |
 |---|---|---|---|---|---|
@@ -51,12 +51,10 @@ The product links are Amazon affiliate links (amazon.de). They help fund the pro
 | <a href="https://www.amazon.de/dp/B0752V1XFG?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/31onnD1vaJL._SL160_.jpg" width="80" alt="FRITZ!Powerline 1260 WLAN Set"></a> | [FRITZ!Powerline 1260 WLAN Set](https://www.amazon.de/dp/B0752V1XFG?tag=wobranding-21) | AVM web API | Spectrum (untested) | Dual-band Wi-Fi 5, FRITZ! Mesh, gigabit LAN | Pricier; untested with this project |
 | <a href="https://www.amazon.de/dp/B00SWI2UUK?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/41dwLS7HiyL._SL160_.jpg" width="80" alt="TP-Link TL-PA8010P Kit (AV1300)"></a> | [TP-Link TL-PA8010P Kit (AV1300)](https://www.amazon.de/dp/B00SWI2UUK?tag=wobranding-21) | Qualcomm MME (`qca`) | Spectrum (untested) | Cheap gigabit AV2 with MIMO; Qualcomm QCA7500 exposes tone maps | Linux + root needed; backend not yet confirmed on hardware |
 | <a href="https://www.amazon.de/dp/B08D8QTNKG?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/419PZniG8wL._SL160_.jpg" width="80" alt="TP-Link TL-WPA8631P Kit (AV1300 + Wi-Fi)"></a> | [TP-Link TL-WPA8631P Kit (AV1300 + Wi-Fi)](https://www.amazon.de/dp/B08D8QTNKG?tag=wobranding-21) | Qualcomm MME (`qca`) | Spectrum (untested) | Dual-band Wi-Fi, 3 LAN ports, pass-through socket | Linux + root needed; untested |
-| <a href="https://www.amazon.de/dp/B0859MDSFX?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/31FTo0la02L._SL160_.jpg" width="80" alt="TP-Link TL-PA7017P Kit (AV1000)"></a> | [TP-Link TL-PA7017P Kit (AV1000)](https://www.amazon.de/dp/B0859MDSFX?tag=wobranding-21) | HomePlug L2 (`homeplug`) | Rates only | Very cheap gigabit adapters | Broadcom chip: no spectrum, PHY rates only; Linux + root |
-| <a href="https://www.amazon.de/dp/B01FFBN4MO?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/41Z51+tIf1L._SL160_.jpg" width="80" alt="TP-Link TL-PA9020P Kit (AV2000)"></a> | [TP-Link TL-PA9020P Kit (AV2000)](https://www.amazon.de/dp/B01FFBN4MO?tag=wobranding-21) | HomePlug L2 (`homeplug`) | Rates only | Fast, 2 gigabit ports, pass-through socket | Broadcom chip: rates only; Linux + root |
-| <a href="https://www.amazon.de/dp/B07GBH7PXQ?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/31LTznO67EL._SL160_.jpg" width="80" alt="devolo Magic 2 LAN Starter Kit (G.hn)"></a> | [devolo Magic 2 LAN Starter Kit (G.hn)](https://www.amazon.de/dp/B07GBH7PXQ?tag=wobranding-21) | devolo API (`devolo`) | Rates only | Fastest class (G.hn 2400), runs on any OS, no root | G.hn exposes no per-carrier data: rates only |
-| <a href="https://www.amazon.de/dp/B086B2GZ1F?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/31d7cy67kaL._SL160_.jpg" width="80" alt="devolo Magic 2 WiFi next Starter Kit (G.hn)"></a> | [devolo Magic 2 WiFi next Starter Kit (G.hn)](https://www.amazon.de/dp/B086B2GZ1F?tag=wobranding-21) | devolo API (`devolo`) | Rates only | Mesh Wi-Fi, G.hn 2400, any OS | Rates only; expensive |
 
-"Untested" means the protocol is implemented from documentation (AVM API family, qca/open-plc-utils, devolo API, pla-util) and covered by tests with recorded/synthetic frames, but nobody has run it against that adapter yet. Reports welcome. Not supported: TP-Link G.hn (PG2400P), Netgear PLP2000 spectrum, any vendor cloud.
+"Untested" means the protocol is implemented from documentation (AVM API family, qca/open-plc-utils) and covered by tests with synthetic frames, but nobody has run it against that adapter yet. Reports welcome.
+
+**Not recommended for this project:** Broadcom-based HomePlug adapters (e.g. TP-Link AV1000/AV2000, Netgear PLP2000) and G.hn adapters (devolo Magic, TP-Link PG2400). Their chips expose no per-carrier data, so there is no spectrum, waterfall or device detection. Backends `homeplug` and `devolo` can still record their PHY rate and ping history. Details: [docs/multi-vendor-plan.md](docs/multi-vendor-plan.md).
 
 ## Quick start
 
