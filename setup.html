@@ -384,8 +384,8 @@ async function discover() {
       const b = state.backends.find(x => x.name === f.backend) || {};
       const d = document.createElement("div");
       d.className = "choice";
-      const tags = [b.has_spectrum ? `<span class="tag g">${t("spectrum")}</span>` : `<span class="tag y">${t("rates")}</span>`];
-      if (f.kind !== "powerline") tags.push(`<span class="tag r">${t("disc_other")}</span>`);
+      const tags = f.kind !== "powerline" ? [`<span class="tag r">${t("disc_other")}</span>`]
+        : [b.has_spectrum ? `<span class="tag g">${t("spectrum")}</span>` : `<span class="tag y">${t("rates")}</span>`];
       d.innerHTML = `<b>${esc(f.label)}</b><span class="mono hint">${esc(f.host || f.iface || "")}</span><br>${tags.join("")}`;
       d.addEventListener("click", () => {
         chosen = f.backend; tested = null;
