@@ -59,17 +59,28 @@ The product links are Amazon affiliate links (amazon.de). They help fund the pro
 
 ## Quick start
 
-```bash
-git clone https://github.com/<you>/fritz-powerline-monitor.git
-cd fritz-powerline-monitor
-python3 monitor.py            # launches the setup wizard on first run
-```
+1. Download the binary for your system from the [Releases](../../releases) page and start it — or, with Python 3.7+:
 
-The wizard prompts for a language (English / Deutsch), offers to scan the local subnet for FRITZ devices, validates the login against the chosen host with a retry loop on bad passwords, auto-discovers the local + remote MAC addresses, and writes `config.json` (chmod 600, password encrypted) plus a machine-bound `.secret` salt file.
+   ```bash
+   git clone https://github.com/pit711/fritz-powerline-monitor.git
+   cd fritz-powerline-monitor
+   python3 monitor.py
+   ```
 
-After setup, the same command starts the collector and the dashboard:
+2. Your browser opens the **setup page** by itself (`http://127.0.0.1:8089/setup`). It walks you through:
+   adapter type → search the network → password + "Test connection" → pick your two adapters →
+   optional location and ping target → **Save & start**. Collecting starts right away, no restart needed.
+3. On the last page, **Enable autostart** starts the monitor at every boot/login
+   (systemd on Linux, Startup folder on Windows, LaunchAgent on macOS).
 
-    Open http://<this-host>:8089/
+The dashboard is at `http://<this-host>:8089/`; the ⚙ link in its header reopens the setup at any time.
+
+**Headless server (no browser on that machine):** start it, then open `http://<server-ip>:8089/setup` from
+any device on your network. The page asks for the **setup code** that the program prints at startup
+(`journalctl -u fritz-powerline | grep "setup code"`). Setup calls from other machines — or through a reverse
+proxy/tunnel — always need that code; only the machine itself is trusted without it.
+
+The classic terminal wizard is still available: `python3 monitor.py --setup`.
 
 ## Tests
 
@@ -92,7 +103,7 @@ journalctl -u fritz-powerline -f
 
 ```
 python3 monitor.py            # collector + HTTP server (uses config.json)
-python3 monitor.py --setup    # re-run the interactive setup wizard
+python3 monitor.py --setup    # terminal setup wizard (the web setup at /setup does the same)
 python3 monitor.py --once     # single API fetch, print summary, exit
 python3 monitor.py --rollup   # force one rollup pass and exit
 ```
@@ -125,6 +136,8 @@ Edit `config.json` and `systemctl restart fritz-powerline` to apply.
 | Endpoint | Purpose |
 |---|---|
 | `GET /` | Dashboard HTML |
+| `GET /setup`, `GET /api/setup/state` | Web setup page and its state (no secrets) |
+| `POST /api/setup/{scan,test,save,autostart,neighbors}` | Setup actions, JSON only; from other hosts or via a proxy only with the `X-Setup-Token` printed at startup |
 | `GET /api/weather?from=&to=` | Hourly temperature/radiation/clouds (Open-Meteo, cached 3 h) plus the rounded location |
 | `POST /api/location` | `{"lat":…, "lon":…}` as JSON — store the approximate location (empty values clear it) |
 | `GET /detect.js` | Device-pattern detector (V3), loaded by the dashboard |

@@ -8,15 +8,9 @@ A self-contained service that polls a FRITZ!Powerline adapter, records its OFDM 
 
 ## First-time setup
 
-`python3 monitor.py` auto-runs the interactive wizard if `config.json` is missing (or re-run explicitly via `--setup`). The wizard is cross-platform (Linux / macOS / Windows PowerShell) and walks through:
+`python3 monitor.py` without `config.json` starts the HTTP server in **setup mode**: `/` redirects to `/setup` (`setup.html`, DE/EN), and on a desktop the browser opens by itself (`_open_browser`, skipped on Linux without DISPLAY). The page drives `POST /api/setup/{scan,test,save,autostart,neighbors}`; `setup_save()` writes `config.json` (password encrypted, location rounded) and `Runtime.start()` stops the old collector thread and starts a new one — no process restart. Setup calls are trusted only from 127.0.0.1/::1 **without proxy headers**; everything else needs the `X-Setup-Token` that is generated per start and logged ("setup code") — CT-style hosts run nginx/cloudflared locally, so loopback alone is not proof. `autostart.py` writes the boot/login launcher (systemd unit, Windows Startup .cmd, macOS LaunchAgent).
 
-1. Language (English / Deutsch, persisted in `config.json`).
-2. Host discovery — either a parallel HTTP scan of the local /24 (finds every FRITZ device, labels them by model via the HTML title/body) or manual IP/hostname entry.
-3. Password + login with a retry loop — shown in plaintext while typing, then encrypted.
-4. Adapter picker — interactive selection if `ListAdapters` returns multiple active locals/remotes.
-5. Optional settings (HTTP port, ping target; ARP neighbors are suggested as ping-target candidates).
-
-Writes `config.json` (chmod 600) and `.secret` (chmod 600, per-install random salt). Both are in `.gitignore`.
+The terminal wizard still exists: `python3 monitor.py --setup`.
 
 ## Service management
 

@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Powerline Monitor — Setup</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0d1117; color: #c9d1d9; font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 22px; color: #f0f6fc; margin: 0 0 4px; }
+  .sub { color: #8b949e; margin-bottom: 22px; }
+  .lang { float: right; font-size: 13px; }
+  .lang a { color: #8b949e; text-decoration: none; margin-left: 6px; } .lang a.on { color: #f0f6fc; }
+  .steps { display: flex; gap: 6px; margin-bottom: 18px; }
+  .steps span { flex: 1; height: 4px; border-radius: 2px; background: #21262d; }
+  .steps span.done { background: #3fb950; } .steps span.cur { background: #58a6ff; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 18px 20px; margin-bottom: 14px; }
+  .card h2 { font-size: 16px; color: #f0f6fc; margin: 0 0 10px; }
+  .hint { color: #8b949e; font-size: 13px; }
+  .warn { color: #d29922; font-size: 13px; } .err { color: #ff7b72; font-size: 13px; } .ok { color: #3fb950; }
+  .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .choice { border: 1px solid #30363d; border-radius: 8px; padding: 12px; cursor: pointer; background: #0d1117; }
+  .choice:hover { border-color: #58a6ff; } .choice.sel { border-color: #58a6ff; box-shadow: 0 0 0 1px #58a6ff inset; }
+  .choice b { color: #f0f6fc; display: block; margin-bottom: 4px; }
+  .tag { display: inline-block; font-size: 11px; border-radius: 10px; padding: 0 7px; margin: 2px 4px 0 0; }
+  .tag.g { background: #12261e; color: #3fb950; } .tag.y { background: #2b2111; color: #d29922; } .tag.r { background: #2d1416; color: #ff7b72; }
+  label { display: block; margin: 10px 0 4px; color: #c9d1d9; }
+  input, select { width: 100%; background: #0d1117; border: 1px solid #30363d; color: #e6edf3; border-radius: 6px; padding: 8px 10px; font: inherit; }
+  .row { display: flex; gap: 10px; } .row > * { flex: 1; }
+  button { background: #238636; border: 1px solid #2ea043; color: #fff; border-radius: 6px; padding: 8px 16px; font: inherit; cursor: pointer; }
+  button.sec { background: #21262d; border-color: #30363d; color: #c9d1d9; }
+  button:disabled { opacity: .5; cursor: default; }
+  .nav { display: flex; justify-content: space-between; margin-top: 18px; }
+  .list { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .list div { padding: 6px 10px; border: 1px solid #30363d; border-radius: 6px; cursor: pointer; }
+  .list div:hover { border-color: #58a6ff; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .big { font-size: 40px; text-align: center; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="lang"><a href="#" data-lang="de">DE</a><a href="#" data-lang="en">EN</a></div>
+  <h1 data-t="title"></h1>
+  <div class="sub" data-t="subtitle"></div>
+  <div class="steps" id="steps"></div>
+
+  <div class="card hidden" id="tokenCard">
+    <h2 data-t="token_h"></h2>
+    <div class="hint" data-t="token_hint"></div>
+    <input id="token" class="mono" autocomplete="off">
+  </div>
+
+  <!-- 1: adapter type -->
+  <section data-step="0">
+    <div class="card">
+      <h2 data-t="type_h"></h2>
+      <div class="hint" data-t="type_hint"></div>
+      <div class="choices" id="backendChoices" style="margin-top:12px"></div>
+      <div id="typeWarn" class="warn" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <!-- 2: connection -->
+  <section data-step="1" class="hidden">
+    <div class="card" id="httpBox">
+      <h2 data-t="conn_h"></h2>
+      <label data-t="host_l"></label>
+      <div class="row"><input id="host" placeholder="192.168.178.30"><button class="sec" id="scanBtn" style="flex:0 0 auto" data-t="scan_b"></button></div>
+      <div id="scanMsg" class="hint"></div>
+      <div id="scanList" class="list"></div>
+      <label id="pwLabel" data-t="pw_l"></label>
+      <input id="password" type="password" autocomplete="off">
+      <div class="hint" id="pwHint"></div>
+    </div>
+    <div class="card hidden" id="l2Box">
+      <h2 data-t="conn_h"></h2>
+      <label data-t="iface_l"></label>
+      <select id="iface"></select>
+      <div class="hint" data-t="iface_hint"></div>
+    </div>
+    <div class="card">
+      <label data-t="mains_l"></label>
+      <select id="mains"><option value="50" data-t="mains_50"></option><option value="60" data-t="mains_60"></option></select>
+    </div>
+    <div class="card">
+      <button id="testBtn" data-t="test_b"></button>
+      <div id="testMsg" style="margin-top:8px"></div>
+      <div id="pairBox" class="hidden">
+        <div class="row">
+          <div><label data-t="local_l"></label><select id="localSel"></select></div>
+          <div><label data-t="remote_l"></label><select id="remoteSel"></select></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3: extras -->
+  <section data-step="2" class="hidden">
+    <div class="card">
+      <h2 data-t="loc_h"></h2>
+      <div class="hint" data-t="loc_hint"></div>
+      <div class="row">
+        <div><label data-t="lat_l"></label><input id="lat" type="number" step="0.01" placeholder="48.14"></div>
+        <div><label data-t="lon_l"></label><input id="lon" type="number" step="0.01" placeholder="11.58"></div>
+      </div>
+      <button class="sec" id="geoBtn" style="margin-top:10px" data-t="geo_b"></button>
+      <span id="geoMsg" class="hint"></span>
+    </div>
+    <div class="card">
+      <h2 data-t="ping_h"></h2>
+      <div class="hint" data-t="ping_hint"></div>
+      <div class="row"><input id="ping" placeholder="192.168.178.40"><button class="sec" id="nbBtn" style="flex:0 0 auto" data-t="nb_b"></button></div>
+      <div id="nbList" class="list"></div>
+    </div>
+  </section>
+
+  <!-- 4: done -->
+  <section data-step="3" class="hidden">
+    <div class="card" style="text-align:center">
+      <div class="big">✅</div>
+      <h2 data-t="done_h"></h2>
+      <div class="hint" data-t="done_hint"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="auto_h"></h2>
+      <div class="hint" data-t="auto_hint"></div>
+      <div style="margin-top:10px"><button class="sec" id="autoBtn"></button> <span id="autoMsg" class="hint"></span></div>
+    </div>
+    <div style="text-align:center"><a href="/"><button data-t="dash_b"></button></a></div>
+  </section>
+
+  <div class="nav" id="nav">
+    <button class="sec" id="backBtn" data-t="back_b"></button>
+    <button id="nextBtn" data-t="next_b"></button>
+  </div>
+  <div id="saveMsg" style="margin-top:10px; text-align:right"></div>
+</div>
+
+<script>
+"use strict";
+const TXT = {
+  title: { de: "Powerline Monitor einrichten", en: "Set up Powerline Monitor" },
+  subtitle: { de: "In wenigen Schritten zum Live-Spektrum deines Stromnetzes. Danach läuft die Messung von selbst.",
+              en: "A few steps to the live spectrum of your mains network. Afterwards the monitor runs by itself." },
+  token_h: { de: "Einrichtungscode", en: "Setup code" },
+  token_hint: { de: "Du bist nicht am Rechner, auf dem der Monitor läuft. Den Code findest du im Programmfenster bzw. im Log (Zeile „setup code“).",
+                en: "You are not on the machine running the monitor. The code is shown in the program window / log (line “setup code”)." },
+  type_h: { de: "1. Welche Powerline-Adapter hast du?", en: "1. Which powerline adapters do you have?" },
+  type_hint: { de: "Spektrum, Wasserfall und Geräte-Erkennung gibt es nur bei FRITZ! und Qualcomm-Chips.",
+               en: "Spectrum, waterfall and device detection need FRITZ! or Qualcomm-based adapters." },
+  spectrum: { de: "Spektrum", en: "Spectrum" }, rates: { de: "nur Datenraten", en: "rates only" },
+  root: { de: "Linux + root", en: "Linux + root" }, recommended: { de: "empfohlen", en: "recommended" },
+  untested: { de: "ungetestet", en: "untested" },
+  warn_root: { de: "Dieser Typ braucht Linux und Root-Rechte (rohe Ethernet-Frames). Starte den Monitor als root oder wähle einen anderen Typ.",
+               en: "This type needs Linux and root (raw Ethernet frames). Run the monitor as root or choose another type." },
+  conn_h: { de: "2. Verbindung", en: "2. Connection" },
+  host_l: { de: "Adresse des Powerline-Adapters (nicht der FRITZ!Box)", en: "Address of the powerline adapter (not the router)" },
+  scan_b: { de: "Im Netz suchen", en: "Search network" }, scanning: { de: "Suche läuft … (bis zu 30 s)", en: "Searching … (up to 30 s)" },
+  nothing: { de: "Nichts gefunden – Adresse bitte von Hand eintragen.", en: "Nothing found – please enter the address manually." },
+  pw_l: { de: "Kennwort des Adapters", en: "Adapter password" },
+  pw_hint_avm: { de: "Das Kennwort der Weboberfläche des FRITZ!Powerline. Es wird verschlüsselt gespeichert.",
+                 en: "The password of the FRITZ!Powerline web interface. It is stored encrypted." },
+  pw_hint_devolo: { de: "Nur nötig, wenn am devolo-Adapter ein Geräte-Kennwort gesetzt ist.", en: "Only needed if the devolo adapter has a device password." },
+  pw_keep: { de: "Leer lassen, um das gespeicherte Kennwort zu behalten.", en: "Leave empty to keep the stored password." },
+  iface_l: { de: "Netzwerkkarte, an der der Adapter hängt", en: "Network interface the adapter is connected to" },
+  iface_hint: { de: "Meist eth0 oder enp…", en: "Usually eth0 or enp…" },
+  mains_l: { de: "Stromnetz", en: "Mains" }, mains_50: { de: "50 Hz (Europa)", en: "50 Hz (Europe)" }, mains_60: { de: "60 Hz (USA)", en: "60 Hz (US)" },
+  test_b: { de: "Verbindung testen", en: "Test connection" }, testing: { de: "Verbinde …", en: "Connecting …" },
+  test_ok: { de: "Verbunden – {n} Adapter gefunden.", en: "Connected – {n} adapters found." },
+  local_l: { de: "Dieser Adapter (am Netzwerkkabel)", en: "This adapter (on the network cable)" },
+  remote_l: { de: "Gegenstelle (in der Steckdose woanders)", en: "Remote adapter (elsewhere in the house)" },
+  need_test: { de: "Bitte zuerst „Verbindung testen“.", en: "Please “Test connection” first." },
+  loc_h: { de: "3. Standort (optional)", en: "3. Location (optional)" },
+  loc_hint: { de: "Ungefähr genügt – er wird auf ~1 km gerundet. Damit erkennt der Monitor z. B., ob ein Licht bei Tageslicht brennt (Aquarium, Pflanzenlampe) oder bei Sonnenuntergang angeht. Wetterdaten kommen von Open-Meteo.",
+              en: "Approximate is enough – it is rounded to ~1 km. It lets the monitor tell e.g. a light burning in daylight (aquarium, grow light) from one switching on at sunset. Weather comes from Open-Meteo." },
+  lat_l: { de: "Breitengrad", en: "Latitude" }, lon_l: { de: "Längengrad", en: "Longitude" },
+  geo_b: { de: "Meinen Standort verwenden", en: "Use my location" },
+  geo_no: { de: "Nur direkt am Rechner (localhost) möglich – bitte von Hand eintragen.", en: "Only available on this machine (localhost) – please enter manually." },
+  ping_h: { de: "Ping-Ziel (optional)", en: "Ping target (optional)" },
+  ping_hint: { de: "Ein Gerät hinter dem entfernten Adapter (z. B. PC oder Fernseher). Dann misst der Ping die Powerline-Strecke selbst.",
+               en: "A device behind the remote adapter (e.g. PC or TV), so the ping measures the powerline link itself." },
+  nb_b: { de: "Geräte im Netz", en: "Devices on network" },
+  back_b: { de: "Zurück", en: "Back" }, next_b: { de: "Weiter", en: "Next" }, save_b: { de: "Speichern & starten", en: "Save & start" },
+  saving: { de: "Speichere und starte die Messung …", en: "Saving and starting …" },
+  done_h: { de: "Fertig – die Messung läuft.", en: "Done – the monitor is running." },
+  done_hint: { de: "Die ersten Werte erscheinen nach wenigen Sekunden im Dashboard. Einstellungen kannst du jederzeit hier ändern.",
+               en: "First values show up in the dashboard after a few seconds. You can change settings here any time." },
+  auto_h: { de: "Automatisch starten", en: "Start automatically" },
+  auto_hint: { de: "Startet den Monitor bei jedem Systemstart bzw. jeder Anmeldung, damit keine Messung verloren geht.",
+               en: "Starts the monitor at every boot or login so no data is lost." },
+  auto_on: { de: "Autostart einrichten", en: "Enable autostart" }, auto_off: { de: "Autostart entfernen", en: "Remove autostart" },
+  auto_is_on: { de: "aktiv", en: "enabled" }, auto_unsupported: { de: "Auf diesem System nicht verfügbar.", en: "Not available on this system." },
+  dash_b: { de: "Zum Dashboard", en: "Open dashboard" },
+};
+let LANG = (() => {
+  const q = new URLSearchParams(location.search).get("lang");
+  if (q === "de" || q === "en") return q;
+  try { const s = localStorage.getItem("uiLang"); if (s === "de" || s === "en") return s; } catch (e) {}
+  return (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
+})();
+const t = (k, vars = {}) => (TXT[k] ? TXT[k][LANG] : k).replace(/\{(\w+)\}/g, (_, v) => vars[v]);
+const $ = id => document.getElementById(id);
+function applyLang() {
+  document.documentElement.lang = LANG;
+  document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t(el.dataset.t); });
+  document.querySelectorAll(".lang a").forEach(a => a.classList.toggle("on", a.dataset.lang === LANG));
+  renderBackends(); renderAuto(); updateNav(); updatePwHint();
+}
+document.querySelectorAll(".lang a").forEach(a => a.addEventListener("click", e => {
+  e.preventDefault(); LANG = a.dataset.lang; try { localStorage.setItem("uiLang", LANG); } catch (err) {} applyLang();
+}));
+
+let state = null, step = 0, chosen = null, tested = null;
+const tokenFromUrl = new URLSearchParams(location.search).get("token") || "";
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Setup-Token": $("token").value.trim() },
+    body: JSON.stringify(body || {}),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function renderBackends() {
+  if (!state) return;
+  const box = $("backendChoices");
+  box.innerHTML = "";
+  for (const b of state.backends.filter(x => x.available)) {
+    const d = document.createElement("div");
+    d.className = "choice" + (chosen === b.name ? " sel" : "");
+    const tags = [b.has_spectrum ? `<span class="tag g">${t("spectrum")}</span>` : `<span class="tag y">${t("rates")}</span>`];
+    if (b.name === "avm") tags.push(`<span class="tag g">${t("recommended")}</span>`);
+    else tags.push(`<span class="tag y">${t("untested")}</span>`);
+    if (b.needs_root) tags.push(`<span class="tag r">${t("root")}</span>`);
+    d.innerHTML = `<b>${esc(b.label)}</b>${tags.join("")}`;
+    d.addEventListener("click", () => { chosen = b.name; tested = null; renderBackends(); updateNav(); });
+    box.appendChild(d);
+  }
+  const b = state.backends.find(x => x.name === chosen);
+  $("typeWarn").textContent = b && b.needs_root && !(state.is_root && state.platform === "Linux") ? t("warn_root") : "";
+}
+
+function updatePwHint() {
+  const keep = state && state.has_password && state.current.backend === chosen;
+  $("pwHint").textContent = (chosen === "devolo" ? t("pw_hint_devolo") : t("pw_hint_avm")) + (keep ? " " + t("pw_keep") : "");
+}
+
+function showStep(n) {
+  step = n;
+  document.querySelectorAll("section[data-step]").forEach(s => s.classList.toggle("hidden", +s.dataset.step !== n));
+  const http = chosen === "avm" || chosen === "devolo";
+  $("httpBox").classList.toggle("hidden", !http);
+  $("l2Box").classList.toggle("hidden", http);
+  updatePwHint();
+  updateNav();
+}
+function updateNav() {
+  $("steps").innerHTML = [0, 1, 2, 3].map(i => `<span class="${i < step ? "done" : i === step ? "cur" : ""}"></span>`).join("");
+  $("nav").classList.toggle("hidden", step === 3);
+  $("backBtn").style.visibility = step === 0 ? "hidden" : "visible";
+  $("nextBtn").textContent = step === 2 ? t("save_b") : t("next_b");
+  $("nextBtn").disabled = (step === 0 && !chosen) || (step === 1 && !tested);
+}
+
+$("backBtn").addEventListener("click", () => showStep(Math.max(0, step - 1)));
+$("nextBtn").addEventListener("click", async () => {
+  if (step < 2) return showStep(step + 1);
+  $("saveMsg").textContent = t("saving"); $("saveMsg").className = "hint";
+  try {
+    await api("/api/setup/save", connBody({
+      local_mac: $("localSel").value, remote_mac: $("remoteSel").value,
+      latitude: $("lat").value, longitude: $("lon").value, ping_target: $("ping").value, language: LANG,
+    }));
+    $("saveMsg").textContent = "";
+    showStep(3);
+  } catch (e) { $("saveMsg").textContent = e.message; $("saveMsg").className = "err"; }
+});
+
+function connBody(extra = {}) {
+  return Object.assign({ backend: chosen, host: $("host").value, password: $("password").value,
+                         iface: $("iface").value, mains_hz: $("mains").value }, extra);
+}
+
+$("scanBtn").addEventListener("click", async () => {
+  $("scanMsg").textContent = t("scanning"); $("scanList").innerHTML = "";
+  $("scanBtn").disabled = true;
+  try {
+    const r = await api("/api/setup/scan", { backend: chosen });
+    const hosts = r.hosts || [];
+    $("scanMsg").textContent = hosts.length ? "" : t("nothing");
+    for (const h of hosts) {
+      const d = document.createElement("div");
+      d.innerHTML = `<span class="mono">${esc(h.host)}</span> — ${esc(h.label)}`;
+      d.addEventListener("click", () => { $("host").value = h.host; $("scanList").innerHTML = ""; });
+      $("scanList").appendChild(d);
+    }
+  } catch (e) { $("scanMsg").textContent = e.message; }
+  $("scanBtn").disabled = false;
+});
+
+$("testBtn").addEventListener("click", async () => {
+  $("testMsg").textContent = t("testing"); $("testMsg").className = "hint";
+  $("pairBox").classList.add("hidden"); tested = null; updateNav();
+  try {
+    const r = await api("/api/setup/test", connBody());
+    tested = r;
+    $("testMsg").textContent = t("test_ok", { n: r.adapters.length }); $("testMsg").className = "ok";
+    const opt = a => `<option value="${esc(a.mac)}">${esc(a.mac)} — ${esc(a.model || a.name || "?")}</option>`;
+    $("localSel").innerHTML = r.adapters.filter(a => a.local).map(opt).join("") || r.adapters.map(opt).join("");
+    $("remoteSel").innerHTML = r.adapters.filter(a => !a.local).map(opt).join("");
+    if (r.local_mac) $("localSel").value = r.local_mac;
+    if (r.remote_mac) $("remoteSel").value = r.remote_mac;
+    $("pairBox").classList.remove("hidden");
+  } catch (e) { $("testMsg").textContent = e.message; $("testMsg").className = "err"; }
+  updateNav();
+});
+
+$("geoBtn").addEventListener("click", () => {
+  if (!window.isSecureContext || !navigator.geolocation) { $("geoMsg").textContent = t("geo_no"); return; }
+  $("geoMsg").textContent = "…";
+  navigator.geolocation.getCurrentPosition(p => {
+    $("lat").value = p.coords.latitude.toFixed(2); $("lon").value = p.coords.longitude.toFixed(2); $("geoMsg").textContent = "✓";
+  }, err => { $("geoMsg").textContent = err.message; }, { enableHighAccuracy: false, timeout: 10000 });
+});
+
+$("nbBtn").addEventListener("click", async () => {
+  $("nbList").innerHTML = "…";
+  try {
+    const r = await api("/api/setup/neighbors");
+    $("nbList").innerHTML = "";
+    for (const ip of r.neighbors) {
+      const d = document.createElement("div"); d.className = "mono"; d.textContent = ip;
+      d.addEventListener("click", () => { $("ping").value = ip; $("nbList").innerHTML = ""; });
+      $("nbList").appendChild(d);
+    }
+  } catch (e) { $("nbList").textContent = e.message; }
+});
+
+function renderAuto() {
+  if (!state) return;
+  const a = state.autostart;
+  if (!a.supported) { $("autoBtn").classList.add("hidden"); $("autoMsg").textContent = t("auto_unsupported"); return; }
+  $("autoBtn").textContent = a.enabled ? t("auto_off") : t("auto_on");
+  $("autoMsg").textContent = a.enabled ? `${t("auto_is_on")} · ${a.path}` : "";
+}
+$("autoBtn").addEventListener("click", async () => {
+  try { state.autostart = await api("/api/setup/autostart", { enable: !state.autostart.enabled }); renderAuto(); }
+  catch (e) { $("autoMsg").textContent = e.message; }
+});
+
+(async () => {
+  state = await fetch("/api/setup/state").then(r => r.json());
+  const c = state.current;
+  chosen = state.configured ? c.backend : null;
+  $("token").value = tokenFromUrl;
+  $("tokenCard").classList.toggle("hidden", !state.needs_token);
+  $("host").value = c.host && c.host !== "fritz.powerline" ? c.host : "";
+  $("mains").value = String(c.mains_hz || 50);
+  $("iface").innerHTML = (state.ifaces.length ? state.ifaces : ["eth0"]).map(i => `<option>${esc(i)}</option>`).join("");
+  if (c.iface) $("iface").value = c.iface;
+  if (c.latitude != null) $("lat").value = c.latitude;
+  if (c.longitude != null) $("lon").value = c.longitude;
+  if (c.ping_target) $("ping").value = c.ping_target;
+  if (!state.configured && !LANG) LANG = c.language || "en";
+  applyLang();
+  showStep(0);
+})();
+</script>
+</body>
+</html>

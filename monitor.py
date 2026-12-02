@@ -23,6 +23,7 @@ import json
 import os
 import platform
 import queue
+import secrets
 import re
 import socket
 import sqlite3
@@ -41,6 +42,7 @@ from socketserver import ThreadingMixIn
 
 from backends import BACKENDS, BackendError, backend_class, make_backend
 from backends.avm import FritzPlc
+import autostart
 import weather
 
 # When frozen by PyInstaller, read-only resources (dashboard.html) live inside
@@ -57,6 +59,7 @@ SECRET_PATH = os.path.join(HERE, ".secret")
 DB_PATH = os.path.join(HERE, "data.db")
 DASHBOARD_HTML = os.path.join(BUNDLE_DIR, "dashboard.html")
 DETECT_JS = os.path.join(BUNDLE_DIR, "detect.js")
+SETUP_HTML = os.path.join(BUNDLE_DIR, "setup.html")
 
 _SYSTEM = platform.system()  # "Linux" | "Darwin" | "Windows"
 
@@ -545,7 +548,8 @@ class Broadcaster:
 # Collector
 # ============================================================================
 
-def collector_loop(cfg, backend, broadcaster):
+def collector_loop(cfg, backend, broadcaster, stop=None):
+    stop = stop or threading.Event()
     conn = db_connect()
     try:
         backend.discover()
@@ -556,7 +560,7 @@ def collector_loop(cfg, backend, broadcaster):
     ping_target = cfg.get("ping_target")
     ping_timeout = int(cfg.get("ping_timeout_seconds", 2))
 
-    while True:
+    while not stop.is_set():
         t0 = time.time()
         ping_ms = None
         try:
@@ -585,7 +589,9 @@ def collector_loop(cfg, backend, broadcaster):
             log("poll", f"error: {e}")
             backend.reset()
         elapsed = time.time() - t0
-        time.sleep(max(0.5, interval - elapsed))
+        stop.wait(max(0.5, interval - elapsed))
+    backend.reset()
+    log("poll", "collector stopped")
 
 
 # ============================================================================
@@ -1148,9 +1154,30 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _setup_allowed(self):
+        """Setup calls change config and passwords: allowed from this machine,
+        or from elsewhere with the token printed at startup."""
+        rt = getattr(self.server, "runtime", None)
+        if not rt:
+            return False
+        if self._is_local_client():
+            return True
+        return secrets.compare_digest(self.headers.get("X-Setup-Token") or "", rt.setup_token)
+
+    _PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded", "CF-Connecting-IP")
+
+    def _is_local_client(self):
+        # A reverse proxy or tunnel on this host also connects from 127.0.0.1;
+        # requests carrying proxy headers therefore always need the token.
+        if any(self.headers.get(h) for h in self._PROXY_HEADERS):
+            return False
+        return self.client_address[0] in ("127.0.0.1", "::1")
+
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         try:
+            if u.path.startswith("/api/setup/"):
+                return self._setup_post(u.path)
             if u.path != "/api/location":
                 return self._send(404, {"error": "not found"})
             # JSON only: a cross-site form cannot send application/json without a
@@ -1170,11 +1197,49 @@ class Handler(BaseHTTPRequestHandler):
             log("http", f"POST {u.path} error: {e}")
             return self._send(500, {"error": str(e)})
 
+    def _setup_post(self, path):
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self._send(415, {"error": "send application/json"})
+        if not self._setup_allowed():
+            return self._send(403, {"error": "setup code missing or wrong — see the program window / log"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 10000:
+            return self._send(413, {"error": "request too large"})
+        body = json.loads(self.rfile.read(n) or b"{}")
+        rt = self.server.runtime
+        try:
+            if path == "/api/setup/scan":
+                return self._send(200, setup_scan(body))
+            if path == "/api/setup/test":
+                return self._send(200, setup_test(body, rt))
+            if path == "/api/setup/save":
+                return self._send(200, setup_save(body, rt))
+            if path == "/api/setup/autostart":
+                st = autostart.enable(__file__, HERE) if body.get("enable") else autostart.disable()
+                return self._send(200, st)
+            if path == "/api/setup/neighbors":
+                return self._send(200, {"neighbors": _arp_neighbors()[:30]})
+        except (BackendError, RuntimeError, ValueError) as e:
+            return self._send(400, {"error": str(e)})
+        return self._send(404, {"error": "not found"})
+
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
 
         try:
+            rt = getattr(self.server, "runtime", None)
+            if u.path in ("/", "/index.html") and rt and not rt.configured:
+                return self._send(302, b"", extra={"Location": "/setup" + (f"?{u.query}" if u.query else "")})
+            if u.path in ("/setup", "/setup.html"):
+                with open(SETUP_HTML, "rb") as f:
+                    return self._send(200, f.read(), "text/html; charset=utf-8")
+            if u.path == "/api/setup/state":
+                if not rt:
+                    return self._send(404, {"error": "setup not available"})
+                st = setup_state(rt)
+                st["needs_token"] = not self._is_local_client()
+                return self._send(200, st)
             if u.path in ("/", "/index.html"):
                 with open(DASHBOARD_HTML, "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
@@ -1322,13 +1387,167 @@ class ThreadingServer(ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
 
 
-def serve(cfg, broadcaster, devcache, backend_cls=None):
+class Runtime:
+    """Running config, backend and collector thread.
+
+    The web setup calls start() with a new config; the old collector is
+    stopped and a new one started, so no process restart is needed. Without a
+    config the server runs in setup mode (dashboard redirects to /setup).
+    """
+
+    def __init__(self, broadcaster):
+        self.broadcaster = broadcaster
+        self.cfg = dict(DEFAULT_CONFIG)
+        self.backend = None
+        self.devcache = None
+        self.server = None
+        self.setup_token = secrets.token_urlsafe(12)  # required for setup calls from other hosts
+        self._stop = None
+        self._thread = None
+        self._lock = threading.Lock()
+
+    @property
+    def configured(self):
+        return self.backend is not None
+
+    def start(self, cfg):
+        """(Re)start collection with cfg. Raises BackendError for an unusable backend."""
+        with self._lock:
+            backend = make_backend(cfg)
+            if self._stop:
+                self._stop.set()
+                self._thread.join(timeout=20)
+            self.cfg, self.backend = cfg, backend
+            self.devcache = DeviceInfoCache(backend)
+            self._stop = threading.Event()
+            self._thread = threading.Thread(target=collector_loop, daemon=True,
+                                            args=(cfg, backend, self.broadcaster, self._stop))
+            self._thread.start()
+            self._attach()
+            log("main", f"collecting with backend {type(backend).name}")
+
+    def _attach(self):
+        if self.server:
+            self.server.cfg = self.cfg
+            self.server.devcache = self.devcache
+            self.server.backend_cls = type(self.backend) if self.backend else backend_class("avm")
+
+
+def setup_state(runtime):
+    """Everything the setup page needs to render, without secrets."""
+    cfg = runtime.cfg
+    backends = []
+    for name in BACKENDS:
+        try:
+            c = backend_class(name)
+            backends.append({"name": name, "label": c.label, "has_spectrum": c.has_spectrum,
+                             "needs_root": c.needs_root, "available": True})
+        except Exception as e:
+            backends.append({"name": name, "label": name, "available": False, "reason": str(e)})
+    ifaces = []
+    if os.path.isdir("/sys/class/net"):
+        ifaces = sorted(n for n in os.listdir("/sys/class/net") if n != "lo")
+    keys = ("backend", "host", "iface", "mains_hz", "latitude", "longitude", "ping_target",
+            "local_mac", "remote_mac", "language", "http_port")
+    return {
+        "configured": runtime.configured,
+        "current": {k: cfg.get(k) for k in keys},
+        "has_password": bool(cfg.get("password_enc")),
+        "backends": backends,
+        "is_root": bool(hasattr(os, "geteuid") and os.geteuid() == 0),
+        "platform": _SYSTEM,
+        "ifaces": ifaces,
+        "autostart": autostart.status(),
+        "version": APP_VERSION,
+    }
+
+
+def _setup_cfg(body, base):
+    """Config dict from a setup request on top of an existing config."""
+    name = body.get("backend") or "avm"
+    backend_class(name)  # raises BackendError for unknown names
+    cfg = dict(base)
+    cfg.update({
+        "backend": name,
+        "host": (body.get("host") or "").strip() or None,
+        "iface": (body.get("iface") or "").strip() or None,
+        "mains_hz": 60 if str(body.get("mains_hz")) == "60" else 50,
+    })
+    pw = body.get("password")
+    if pw:
+        cfg["password"] = pw
+    elif cfg.get("password_enc") and base.get("backend", "avm") == name and base.get("host") == cfg["host"]:
+        cfg["password"] = base.get("password")  # unchanged adapter: keep the stored password
+    else:
+        cfg["password"] = None
+    return cfg
+
+
+def setup_scan(body):
+    """Find candidate adapters for the chosen backend."""
+    name = body.get("backend") or "avm"
+    if name == "avm":
+        return {"hosts": _scan_fritz_hosts()}
+    if name == "devolo":
+        from backends.devolo import mdns_query
+        return {"hosts": [{"host": s["ip"], "label": f"devolo {s.get('mac', '')}"} for s in mdns_query()]}
+    cfg = _setup_cfg(body, DEFAULT_CONFIG)
+    return {"adapters": backend_class(name)(cfg).discover()}
+
+
+def setup_test(body, runtime):
+    """Connect with the given settings and list the adapters (login check for AVM)."""
+    cfg = _setup_cfg(body, runtime.cfg)
+    cfg["local_mac"] = cfg["remote_mac"] = None
+    b = backend_class(cfg["backend"])(cfg)
+    adapters = b.discover()
+    for a in adapters:
+        a.pop("raw", None)
+    return {"adapters": adapters, "local_mac": cfg.get("local_mac"), "remote_mac": cfg.get("remote_mac")}
+
+
+def setup_save(body, runtime):
+    """Write config.json from the setup page and (re)start collecting."""
+    base = runtime.cfg if runtime.configured else dict(DEFAULT_CONFIG)
+    cfg = _setup_cfg(body, base)
+    for k in ("local_mac", "remote_mac", "ping_target"):
+        cfg[k] = (body.get(k) or "").strip() or None
+    if body.get("language") in ("de", "en"):
+        cfg["language"] = body["language"]
+    lat, lon = body.get("latitude"), body.get("longitude")
+    if lat not in (None, "") and lon not in (None, ""):
+        lat, lon = round(float(lat), 2), round(float(lon), 2)
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("latitude must be within ±90 and longitude within ±180")
+        cfg["latitude"], cfg["longitude"] = lat, lon
+    else:
+        cfg["latitude"] = cfg["longitude"] = None
+    if cfg["backend"] == "avm" and not cfg.get("password"):
+        raise ValueError("the FRITZ!Powerline adapter needs its password")
+    raw = {k: v for k, v in cfg.items() if k != "password"}
+    raw["password_enc"] = encrypt_password(cfg["password"]) if cfg.get("password") else None
+    raw["password_scheme"] = PASSWORD_SCHEME if cfg.get("password") else None
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(raw, f, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_PATH)
+    log("setup", f"config saved (backend {cfg['backend']})")
+    runtime.start(load_config())
+    return {"ok": True}
+
+
+def serve(cfg, broadcaster, devcache, backend_cls=None, runtime=None):
     addr = (cfg.get("bind_addr", "0.0.0.0"), int(cfg.get("http_port", 8089)))
     srv = ThreadingServer(addr, Handler)
     srv.cfg = cfg
     srv.broadcaster = broadcaster
     srv.devcache = devcache
     srv.backend_cls = backend_cls or backend_class(cfg.get("backend") or "avm")
+    srv.runtime = runtime
+    if runtime:
+        runtime.server = srv
+        runtime._attach()
     log("http", f"listening on http://{addr[0]}:{addr[1]}/")
     srv.serve_forever()
 
@@ -1790,40 +2009,56 @@ def main():
     ap.add_argument("--rollup", action="store_true", help="run rollup once, exit")
     args = ap.parse_args()
 
-    if args.setup or not os.path.exists(CONFIG_PATH):
-        setup_wizard()
-        if args.setup:
-            return
-
-    cfg = load_config()
-
-    if args.rollup:
-        conn = db_connect()
-        rollup(conn, cfg)
+    if args.setup:
+        setup_wizard()  # terminal wizard, kept for headless installs
         return
 
-    try:
+    if args.rollup or args.once:
+        if not os.path.exists(CONFIG_PATH):
+            sys.exit("no config.json yet — start the program without options and use the web setup")
+        cfg = load_config()
+        if args.rollup:
+            rollup(db_connect(), cfg)
+            return
         backend = make_backend(cfg)
-    except BackendError as e:
-        sys.exit(f"backend: {e}")
-    if args.once:
         print(json.dumps(backend.discover(), indent=2, default=str))
         smp = backend.read()
         g, _, _, layers = sample_to_raw(smp)
         n = max((len(v) for v in (layers or {}).values() if v), default=0)
-        print(f"[{backend.label}] PhyRate Rx={smp.get('rx_phy')} Tx={smp.get('tx_phy')} "
-              f"carriers={n} g={g}")
+        print(f"[{backend.label}] PhyRate Rx={smp.get('rx_phy')} Tx={smp.get('tx_phy')} carriers={n} g={g}")
         return
 
     db_connect()  # ensure schema
     broadcaster = Broadcaster()
-    devcache = DeviceInfoCache(backend)
-    threading.Thread(target=collector_loop, args=(cfg, backend, broadcaster), daemon=True).start()
+    runtime = Runtime(broadcaster)
+    if os.path.exists(CONFIG_PATH):
+        try:
+            runtime.start(load_config())
+        except (SystemExit, BackendError) as e:
+            log("main", f"config.json not usable ({e}) — starting the web setup instead")
+    cfg = runtime.cfg
+    port = int(cfg.get("http_port", 8089))
+    setup_url = f"http://127.0.0.1:{port}/setup"
+    if not runtime.configured:
+        log("setup", f"no configuration yet — open {setup_url} on this machine")
+        log("setup", f"from another device: http://{_local_ip() or '<this-host>'}:{port}/setup "
+                     f"with setup code {runtime.setup_token}")
+        _open_browser(setup_url)
+    else:
+        log("setup", f"settings: {setup_url} (from another device use setup code {runtime.setup_token})")
     threading.Thread(target=rollup_scheduler, args=(cfg,), daemon=True).start()
     try:
-        serve(cfg, broadcaster, devcache, type(backend))
+        serve(cfg, broadcaster, runtime.devcache, type(runtime.backend) if runtime.backend else None, runtime)
     except KeyboardInterrupt:
         log("main", "shutting down")
+
+
+def _open_browser(url):
+    """Open the setup page if this machine has a desktop (not on servers)."""
+    if _SYSTEM == "Linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+    import webbrowser
+    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
 
 if __name__ == "__main__":

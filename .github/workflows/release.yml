@@ -48,6 +48,7 @@ jobs:
             --name fritz-powerline-monitor \
             --add-data "dashboard.html${{ matrix.sep }}." \
             --add-data "detect.js${{ matrix.sep }}." \
+            --add-data "setup.html${{ matrix.sep }}." \
             --collect-submodules backends \
             monitor.py
           mv "dist/fritz-powerline-monitor${{ matrix.ext }}" \
