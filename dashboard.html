@@ -148,6 +148,12 @@
   .langsw { font-size: 12px; color: #6e7681; margin-left: 10px; }
   .langsw a { color: #8b949e; text-decoration: none; }
   .langsw a:hover { color: #e6edf3; }
+  .loc-box { display: inline-flex; align-items: center; gap: 6px; color: #8b949e; font-size: 12px; }
+  .loc-box input { width: 130px; background: #0d1117; border: 1px solid #30363d; color: #e6edf3; border-radius: 4px; padding: 3px 6px; }
+  .loc-box button { background: #21262d; border: 1px solid #30363d; color: #e6edf3; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  .loc-msg { color: #8b949e; }
+  .dev-card .why { display: flex; flex-wrap: wrap; gap: 4px; }
+  .dev-card .why span { font-size: 11px; color: #d2a8ff; background: #1c1530; border-radius: 10px; padding: 1px 7px; }
 </style>
 </head>
 <body>
@@ -315,6 +321,13 @@
         <label class="dev-v3">Mind. Konfidenz
           <input type="range" id="devConf" min="0.1" max="0.9" step="0.05" value="0.4">
           <span class="val" data-for="dev-conf">0.40</span></label>
+        <span class="dev-v3 loc-box" title="Ungefährer Standort (auf ~1 km gerundet) für Sonnenzeiten und Wetter von Open-Meteo">
+          Standort
+          <input type="number" id="locLat" step="0.01" min="-90" max="90" placeholder="Breite, z. B. 48.14">
+          <input type="number" id="locLon" step="0.01" min="-180" max="180" placeholder="Länge, z. B. 11.58">
+          <button id="locSave" type="button">Speichern</button>
+          <span id="locMsg" class="loc-msg"></span>
+        </span>
         <div class="toggle dev-v12" id="devModeToggle" style="align-self:center">
           <button data-mode="normal" class="active">Normal</button>
           <button data-mode="inverted">Invertiert</button>
@@ -508,6 +521,11 @@ const I18N_EN = {
   "deutlich darunter (typisch 30–150 Mbit/s), denn (a) nicht alle Träger sind nutzbar, (b) MAC-Overhead frisst ~20 %, (c) Halbduplex teilt Bandbreite auf RX & TX.":
     "are much lower (typically 30–150 Mbit/s), because (a) not all carriers are usable, (b) MAC overhead eats ~20 %, (c) half duplex splits the bandwidth between RX & TX.",
   "detect.js nicht geladen (Dienst neu starten?) – zeige V2.": "detect.js not loaded (restart the service?) – showing V2.",
+  "Standort": "Location", "Breite, z. B. 48.14": "Latitude, e.g. 48.14", "Länge, z. B. 11.58": "Longitude, e.g. 11.58", "Speichern": "Save", "gespeichert ✓": "saved ✓", "gelöscht": "cleared",
+  "Ungefährer Standort (auf ~1 km gerundet) für Sonnenzeiten und Wetter von Open-Meteo":
+    "Approximate location (rounded to ~1 km) for sun times and weather from Open-Meteo",
+  "Tipp: Standort eintragen (unten), dann fließen Sonnenzeiten und Wetter in die Einschätzung ein.":
+    "Tip: enter your location (below) so sun times and weather inform the guesses.",
 };
 
 // Substring replacements for strings that contain numbers. Longer, more
@@ -515,8 +533,15 @@ const I18N_EN = {
 const I18N_PHRASES = [
   ["Kühl-/Gefrierschrank", "Fridge / freezer"], ["Heizungs-/Umwälzpumpe", "Heating / circulation pump"],
   ["Wärmepumpe / Klimagerät", "Heat pump / air conditioner"], ["PV-Wechselrichter", "PV inverter"],
-  ["Aquarium-/Pflanzenlicht (Timer)", "Aquarium / plant light (timer)"], ["TV / Unterhaltung", "TV / entertainment"],
-  ["Beleuchtung (LED/Dimmer)", "Lighting (LED / dimmer)"], ["Nachtspeicher / Boiler (Nachtstrom)", "Storage heater / boiler (night tariff)"],
+  ["Aquarium-Beleuchtung (Timer)", "Aquarium lighting (timer)"], ["Pflanzen-/Grow-Lampe", "Plant / grow light"],
+  ["TV / Unterhaltung", "TV / entertainment"], ["Raumbeleuchtung (LED/Dimmer)", "Room lighting (LED / dimmer)"],
+  ["Homeoffice / PC-Arbeitsplatz", "Home office / PC desk"], ["Klimaanlage / Ventilator", "Air conditioner / fan"],
+  ["läuft bei Tageslicht", "runs in daylight"], ["läuft im Dunkeln", "runs in the dark"],
+  ["startet bei Sonnenuntergang", "starts at sunset"], ["folgt der Sonneneinstrahlung", "follows solar radiation"],
+  ["stärker bei Kälte", "stronger when cold"], ["stärker bei Wärme", "stronger when warm"],
+  ["vor allem werktags", "mostly on weekdays"], ["vor allem am Wochenende", "mostly at weekends"],
+  ["Kontext: Sonnenzeiten ✓", "Context: sun times ✓"], ["Wetter nicht verfügbar", "weather unavailable"],
+  ["Wetter ✓", "weather ✓"], ["Fehler: ", "Error: "], ["Nachtspeicher / Boiler (Nachtstrom)", "Storage heater / boiler (night tariff)"],
   ["Kaffeemaschine / Wasserkocher", "Coffee machine / kettle"], ["Ladegerät / Schaltnetzteil", "Charger / switching power supply"],
   ["E-Auto / Wallbox", "EV / wallbox"], ["Wasch-/Spülmaschine, Trockner", "Washer / dishwasher / dryer"],
   ["Router / NAS / PC (Dauerbetrieb)", "Router / NAS / PC (always on)"], ["Staubsauger / Werkzeug / Föhn", "Vacuum / power tool / hair dryer"],
@@ -562,6 +587,7 @@ if (UI_LANG === "en") {
     }
     if (root.nodeType !== 1 || SKIP.test(root.tagName)) return;
     if (root.title) { const t = tr(root.title); if (t !== root.title) root.title = t; }
+    if (root.placeholder) { const t = tr(root.placeholder); if (t !== root.placeholder) root.placeholder = t; }
     for (const c of root.childNodes) translateTree(c);
   };
   const start = () => {
@@ -1706,10 +1732,21 @@ function detectAllowed() { return archRangeKey === "week" || archRangeKey === "m
 // V3 runs the full NMF only when data or direction change; the confidence
 // slider just filters the cached result.
 let v3Cache = { key: null, res: null };
+// Context for V3: location (sun times) + hourly weather from /api/weather.
+let archWeather = null;
+function detectionContext() {
+  if (!archWeather || archWeather.lat == null) return null;
+  return { lat: archWeather.lat, lon: archWeather.lon, hourly: archWeather.available ? archWeather.hourly : null };
+}
+async function loadArchWeather(from, to) {
+  try { archWeather = await fetch(`/api/weather?from=${from}&to=${to}`).then(r => r.json()); }
+  catch (e) { archWeather = null; }
+}
 function runDetectionV3() {
-  const key = `${archData.from}|${archData.to}|${archData.phy.length}|${heatDir}`;
+  const ctx = detectionContext();
+  const key = `${archData.from}|${archData.to}|${archData.phy.length}|${heatDir}|${ctx ? ctx.lat + "," + ctx.lon + "," + (ctx.hourly ? ctx.hourly.length : 0) : "-"}`;
   if (v3Cache.key !== key) {
-    v3Cache = { key, res: PlcDetect.detectDevicesV3(archData, { hamBands: HAM_BANDS, dir: heatDir }) };
+    v3Cache = { key, res: PlcDetect.detectDevicesV3(archData, { hamBands: HAM_BANDS, dir: heatDir, context: ctx }) };
   }
   const res = v3Cache.res;
   const minConf = parseFloat($("devConf").value);
@@ -1769,6 +1806,17 @@ function applianceIcon(id) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${APPLIANCE_ICONS[id] || APPLIANCE_ICONS.unknown}</svg>`;
 }
 
+function contextLine(diag) {
+  const c = diag && diag.context;
+  if (!c || !c.location)
+    return '<div style="color:#d29922; margin-bottom:8px">Tipp: Standort eintragen (unten), dann fließen Sonnenzeiten und Wetter in die Einschätzung ein.</div>';
+  const h = (archWeather && archWeather.hourly) || [];
+  const temps = h.map(x => x.temp).filter(v => v != null);
+  const avg = temps.length ? (temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1) : null;
+  return `<div style="color:#8b949e; margin-bottom:8px">Kontext: Sonnenzeiten ✓ · ` +
+    (c.weather ? `Wetter ✓ (Open-Meteo, Ø ${avg} °C)` : "Wetter nicht verfügbar") + `</div>`;
+}
+
 function renderDeviceResultsV3(devices, diag) {
   const box = $("devResults");
   if (!diag) { box.innerHTML = '<div style="color:#8b949e">Zu wenig Daten für V3.</div>'; return; }
@@ -1778,7 +1826,8 @@ function renderDeviceResultsV3(devices, diag) {
     `${diag.excludedHam} HAM + ${diag.excludedDark} dunkle Träger ausgeblendet · ` +
     `Dips k=${diag.dip.k} (${Math.round(diag.dip.explained * 100)} %), Spikes k=${diag.spike.k} (${Math.round(diag.spike.explained * 100)} %) · ` +
     `${devices.length} von ${diag.total} Mustern ≥ ${diag.minConf.toFixed(2)} · ` +
-    `Symbole zeigen, was es sein <i>könnte</i> — das Spektrum allein identifiziert kein Gerät.</div>`;
+    `Symbole zeigen, was es sein <i>könnte</i> — das Spektrum allein identifiziert kein Gerät.</div>` +
+    contextLine(diag);
   if (!devices.length) {
     box.innerHTML = head + '<div style="color:#8b949e">Kein Muster über der Konfidenzschwelle — Schwelle senken.</div>';
     return;
@@ -1810,6 +1859,7 @@ function renderDeviceResultsV3(devices, diag) {
       <div class="hours" title="Aktivität je Stunde (0–23 Uhr)">${bars}</div>
       <div class="hours-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24 Uhr</span></div>
       <div class="sub">${pol} · aktiv ${Math.round(d.duty * 100)} % · ${d.runsPerDay.toFixed(1)}×/Tag${d.acf24 != null ? " · Tagesrhythmus " + d.acf24.toFixed(2) : ""}</div>
+      ${d.reasons && d.reasons.length ? `<div class="why">${d.reasons.map(r => `<span>${r}</span>`).join("")}</div>` : ""}
       <div class="sub">Konfidenz ${Math.round(d.confidence * 100)} %</div>
       <div class="conf"><i style="width:${Math.round(d.confidence * 100)}%"></i></div>
     </div>`;
@@ -2026,7 +2076,10 @@ async function loadArchive(rangeKey) {
     return;
   }
   try {
-    const r = await fetch(`/api/range?from=${from}&to=${clampedTo}&max_buckets=${max_b}`).then(r=>r.json());
+    const [r] = await Promise.all([
+      fetch(`/api/range?from=${from}&to=${clampedTo}&max_buckets=${max_b}`).then(r=>r.json()),
+      loadArchWeather(from, clampedTo),
+    ]);
     if (r.empty){ archData = null; }
     else { archData = r; }
     drawArchRate(archData);
@@ -2422,6 +2475,25 @@ fetch("/api/info").then(r => r.json()).then(info => {
     $("noSpectrumNote").classList.remove("hidden");
   }
 }).catch(() => { /* older server without capability info: assume spectrum */ });
+
+// Approximate location for sun times + weather (stored rounded on the server).
+fetch("/api/info").then(r => r.json()).then(info => {
+  if (info.latitude != null) $("locLat").value = info.latitude;
+  if (info.longitude != null) $("locLon").value = info.longitude;
+}).catch(() => {});
+$("locSave").addEventListener("click", async () => {
+  const msg = $("locMsg");
+  msg.textContent = "…";
+  try {
+    const r = await fetch("/api/location", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lat: $("locLat").value, lon: $("locLon").value }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    $("locLat").value = j.lat ?? ""; $("locLon").value = j.lon ?? "";
+    msg.textContent = j.lat == null ? "gelöscht" : "gespeichert ✓";
+    if (archData) { await loadArchWeather(archData.from, archData.to); v3Cache.key = null; runDetection(); drawHeat(archData); }
+  } catch (e) { msg.textContent = "Fehler: " + e.message; }
+});
 </script>
 </body>
 </html>

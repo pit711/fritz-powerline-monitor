@@ -19,7 +19,8 @@ For FRITZ! adapters it polls the hidden `/net/plc_json.lua` endpoint to read the
 
 - **Live mode** — spectrum + SDR-style waterfall + PHY rate + ICMP ping, pushed to the browser via Server-Sent Events.
 - **Tag / Woche / Monat archive views** with phy/ping time series and a frequency × time waterfall heatmap. Click anywhere in the waterfall to load the spectrum snapshot at that moment.
-- **Device-pattern detection (V3)** on the Woche and Monat tabs, for Rx or Tx. Splits the waterfall into spectral fingerprints with non-negative matrix factorisation (NMF), so overlapping appliances are separated instead of merged. Each fingerprint is classified from its on/off pattern: daily timer (24 h autocorrelation), cycling device like a fridge or pump (detected cycle length), always-on noise source, or irregular. A second pass scans what NMF left unexplained for narrow daily patterns. Every pattern has a confidence score, an hour-of-day profile and is outlined in the waterfall; pure noise is rejected by a significance test. A card dashboard shows each pattern with a symbol of the most plausible appliance type (fridge, heat pump, PV inverter, TV, lighting, night-storage heater, washer, EV charger, …) and the top three candidates with their share. These are plausibility hints from the time pattern, not an identification. Amateur-band notches and carriers the chip switched off are excluded.
+- **Device-pattern detection (V3)** on the Woche and Monat tabs, for Rx or Tx. Splits the waterfall into spectral fingerprints with non-negative matrix factorisation (NMF), so overlapping appliances are separated instead of merged. Each fingerprint is classified from its on/off pattern: daily timer (24 h autocorrelation), cycling device like a fridge or pump (detected cycle length), always-on noise source, or irregular. A second pass scans what NMF left unexplained for narrow daily patterns. Every pattern has a confidence score, an hour-of-day profile and is outlined in the waterfall; pure noise is rejected by a significance test. A card dashboard shows each pattern with a symbol of the most plausible appliance type (fridge, heat pump, PV inverter, TV, lighting, night-storage heater, washer, EV charger, …) and the top three candidates with their share. These are plausibility hints from the time pattern, not an identification.
+- **Context-aware guesses** — with an approximate location (latitude/longitude, entered in the dashboard and rounded to ~1 km) the detector adds sun times (computed locally) and hourly weather from [Open-Meteo](https://open-meteo.com/) (temperature, solar radiation). A light that burns in daylight is more likely an aquarium or grow light, one that switches on at sunset room lighting; a pattern that follows solar radiation points to a PV inverter, one that grows with cold to heating. Each card lists the reasons ("runs in daylight", "follows solar radiation (r = 0.8)", "mostly on weekdays"). Amateur-band notches and carriers the chip switched off are excluded.
 - **Rhythmic-device detection V1/V2** (fixed dB threshold, same time of day on ≥N days) is still available for comparison.
 - **Tiered storage** — full-resolution samples for the last ~25 h, then 5-minute buckets for 30 days. Daily rollup keeps total DB size under ~40 MB.
 - **Compact spectrum codec** — uint16 + zlib, ~960 B per sample (vs. ~10 KB JSON).
@@ -105,6 +106,7 @@ Edit `config.json` and `systemctl restart fritz-powerline` to apply.
 | `backend` | `avm` | `avm`, `qca` (Qualcomm, spectrum), `homeplug` (Broadcom & others, rates), `devolo` (G.hn, rates) |
 | `host` | `fritz.powerline` | IP or hostname of the **powerline adapter** for HTTP backends (not the FRITZ!Box) |
 | `iface` | — | Network interface facing the adapter, for raw-Ethernet backends (`qca`, `homeplug`; Linux + root/`CAP_NET_RAW`) |
+| `latitude` / `longitude` | — | Optional approximate location for sun times and weather context. Set it in the dashboard (Woche/Monat → device patterns); stored rounded to 2 decimals. Only these rounded values are sent to api.open-meteo.com |
 | `mains_hz` | `50` | `50` (Europe) or `60` (US): number of tone-map slots per mains half-cycle |
 | `password_enc` | — | Encrypted powerline password. Written by the setup wizard — do not edit by hand. |
 | `password_scheme` | — | KDF/cipher identifier for `password_enc` (currently `scrypt-hmac-sha256-v1`). |
@@ -123,6 +125,8 @@ Edit `config.json` and `systemctl restart fritz-powerline` to apply.
 | Endpoint | Purpose |
 |---|---|
 | `GET /` | Dashboard HTML |
+| `GET /api/weather?from=&to=` | Hourly temperature/radiation/clouds (Open-Meteo, cached 3 h) plus the rounded location |
+| `POST /api/location` | `{"lat":…, "lon":…}` as JSON — store the approximate location (empty values clear it) |
 | `GET /detect.js` | Device-pattern detector (V3), loaded by the dashboard |
 | `GET /api/info` | Static config (host, MACs, retention, ping target) |
 | `GET /api/stats` | DB size, sample counts, last rollup, SSE subscribers |

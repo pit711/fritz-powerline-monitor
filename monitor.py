@@ -41,6 +41,7 @@ from socketserver import ThreadingMixIn
 
 from backends import BACKENDS, BackendError, backend_class, make_backend
 from backends.avm import FritzPlc
+import weather
 
 # When frozen by PyInstaller, read-only resources (dashboard.html) live inside
 # the bundle (sys._MEIPASS) while user data lives next to the executable. When
@@ -81,6 +82,8 @@ DEFAULT_CONFIG = {
     "ping_target": None,                 # IP for periodic ICMP ping; null disables
     "ping_timeout_seconds": 2,
     "language": "en",                    # setup wizard + config-error language ("en" or "de")
+    "latitude": None,                    # optional: location for sun times + weather context
+    "longitude": None,                   #   (rounded to ~1 km before calling Open-Meteo)
 }
 
 
@@ -457,6 +460,7 @@ def db_connect():
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(SCHEMA)
+    conn.executescript(weather.SCHEMA)
     _migrate(conn)
     return conn
 
@@ -1144,6 +1148,28 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        try:
+            if u.path != "/api/location":
+                return self._send(404, {"error": "not found"})
+            # JSON only: a cross-site form cannot send application/json without a
+            # CORS preflight, which this server never answers — so other web pages
+            # in the user's browser cannot change the setting.
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._send(415, {"error": "send application/json"})
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 1000:
+                return self._send(413, {"error": "request too large"})
+            body = json.loads(self.rfile.read(n) or b"{}")
+            lat, lon = save_location(self.server.cfg, body.get("lat"), body.get("lon"))
+            return self._send(200, {"ok": True, "lat": lat, "lon": lon})
+        except ValueError as e:
+            return self._send(400, {"error": str(e)})
+        except Exception as e:
+            log("http", f"POST {u.path} error: {e}")
+            return self._send(500, {"error": str(e)})
+
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
@@ -1163,6 +1189,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {
                     "backend": bcls.name, "backend_label": bcls.label,
                     "has_spectrum": bcls.has_spectrum,
+                    "latitude": cfg.get("latitude"), "longitude": cfg.get("longitude"),
                     "host": cfg.get("host"),
                     "local_mac": cfg.get("local_mac"),
                     "remote_mac": cfg.get("remote_mac"),
@@ -1204,6 +1231,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not res:
                     return self._send(200, {"empty": True, "from": t_from, "to": t_to})
                 return self._send(200, res)
+
+            if u.path == "/api/weather":
+                t_to = int(q.get("to", [int(time.time())])[0])
+                t_from = int(q.get("from", [t_to - 7 * 86400])[0])
+                conn = db_connect()
+                return self._send(200, weather.weather_range(conn, self.server.cfg, t_from, t_to, log=log))
 
             if u.path == "/api/snapshot":
                 ts = int(q.get("ts", [int(time.time())])[0])
@@ -1691,6 +1724,36 @@ def _setup_finish(bcls, host, password, local, remote, extra):
     print(T("next_service"))
     print(T("next_dashboard", port=port))
     print()
+
+
+def save_location(cfg, lat, lon):
+    """Store an approximate location (rounded to ~1 km) in cfg and config.json.
+
+    lat/lon may be None/"" to clear it. Returns the stored (lat, lon).
+    Raises ValueError for values outside the valid ranges.
+    """
+    if lat in (None, "") and lon in (None, ""):
+        lat = lon = None
+    else:
+        try:
+            lat, lon = round(float(lat), 2), round(float(lon), 2)
+        except (TypeError, ValueError):
+            raise ValueError("latitude and longitude must be numbers, e.g. 48.14 and 11.58")
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("latitude must be within ±90 and longitude within ±180")
+    raw = {}
+    if os.path.exists(CONFIG_PATH):
+        with open(CONFIG_PATH) as f:
+            raw = json.load(f)
+    raw["latitude"], raw["longitude"] = lat, lon
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(raw, f, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_PATH)
+    cfg["latitude"], cfg["longitude"] = lat, lon
+    log("config", f"location set to {lat},{lon}")
+    return lat, lon
 
 
 def load_config():

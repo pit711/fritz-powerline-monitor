@@ -30,6 +30,7 @@
     iterations: 300,
     bandScanAcf: 0.5,       // 24-h autocorrelation for the per-band daily scan (noise SE ≈ 1/√n ≈ 0.04)
     seed: 1,
+    context: null,          // {lat, lon, hourly:[{ts,temp,rad}]} — sun/weather features, optional
   };
 
   // ---------- small numeric helpers ----------
@@ -412,7 +413,7 @@
     const strength = Math.min(1, (onLevel - ctx.minOnLevel + 1) / 4);
     comp.confidence = Math.max(0, Math.min(1, 0.5 * repeat + 0.3 * strength + 0.2 * Math.min(1, share * 5)));
     comp.label = describe(comp);
-    comp.candidates = suggestAppliances(comp);
+    comp._onThreshold = thr;
     return comp;
   }
 
@@ -463,6 +464,124 @@
     return out;
   }
 
+  // ---------- 7. context: sun position, weather, weekday ----------
+  // Sunrise/sunset after the formulas of suncalc (Vladimir Agafonkin, BSD-2,
+  // https://github.com/mourner/suncalc), which follow the NOAA/astronomy
+  // approximations; accurate to a few minutes, plenty for "is it daylight".
+  const RAD = Math.PI / 180, J1970 = 2440588, J2000 = 2451545, OBLIQUITY = RAD * 23.4397;
+  const toDays = ts => ts / 86400 - 0.5 + J1970 - J2000;
+  const fromJulian = j => (j + 0.5 - J1970) * 86400;
+  const meanAnomaly = d => RAD * (357.5291 + 0.98560028 * d);
+  function eclipticLongitude(M) {
+    const C = RAD * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M));
+    return M + C + RAD * 102.9372 + Math.PI;
+  }
+
+  /**
+   * Sunrise and sunset (Unix seconds) for the day containing ts at lat/lon.
+   * Returns {rise, set}; {polar: "day"|"night"} when the sun does not cross the horizon.
+   */
+  function sunTimes(ts, lat, lon) {
+    const lw = RAD * -lon, phi = RAD * lat, J0 = 0.0009;
+    const n = Math.round(toDays(ts) - J0 - lw / (2 * Math.PI));
+    const ds = J0 + lw / (2 * Math.PI) + n;
+    const M = meanAnomaly(ds), L = eclipticLongitude(M);
+    const dec = Math.asin(Math.sin(L) * Math.sin(OBLIQUITY));
+    const jNoon = J2000 + ds + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L);
+    const cosW = (Math.sin(-0.833 * RAD) - Math.sin(phi) * Math.sin(dec)) / (Math.cos(phi) * Math.cos(dec));
+    if (cosW < -1) return { polar: "day" };
+    if (cosW > 1) return { polar: "night" };
+    const w = Math.acos(cosW);
+    const a = J0 + (w + lw) / (2 * Math.PI) + n;
+    const jSet = J2000 + a + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L);
+    return { rise: fromJulian(jNoon - (jSet - jNoon)), set: fromJulian(jSet) };
+  }
+
+  function isDaylight(ts, lat, lon, cache) {
+    const key = Math.floor(ts / 86400);
+    let s = cache.get(key);
+    if (!s) { s = sunTimes(ts, lat, lon); cache.set(key, s); }
+    if (s.polar) return s.polar === "day";
+    return ts >= s.rise && ts < s.set;
+  }
+
+  // Hourly mean of an activation series, aligned with weather hours.
+  function hourlyCorrelation(T, w, valid, stepSec, hourly, field) {
+    if (!hourly || !hourly.length) return null;
+    const byHour = new Map();
+    for (let t = 0; t < T.length; t++) {
+      if (!valid[t]) continue;
+      const h = Math.floor(T[t] / 3600) * 3600;
+      const e = byHour.get(h) || [0, 0];
+      e[0] += w[t]; e[1]++;
+      byHour.set(h, e);
+    }
+    const a = [], b = [];
+    for (const row of hourly) {
+      const e = byHour.get(row.ts), v = row[field];
+      if (e && v != null) { a.push(e[0] / e[1]); b.push(v); }
+    }
+    return a.length >= 24 ? pearson(a, b) : null;
+  }
+
+  /**
+   * Context features of one pattern. ctx = {lat, lon, hourly:[{ts,temp,rad}]};
+   * every feature is null when its input is missing.
+   */
+  function contextFeatures(dev, T, valid, stepSec, ctx) {
+    const w = dev.activation, out = { daylightFrac: null, sunsetOffsetMin: null,
+      corrTemp: null, corrRad: null, weekdayDuty: null, weekendDuty: null };
+    const thr = dev._onThreshold;
+    const on = t => valid[t] && w[t] > thr;
+    if (ctx && ctx.lat != null && ctx.lon != null) {
+      const cache = new Map();
+      let onN = 0, dayN = 0;
+      for (let t = 0; t < T.length; t++) if (on(t)) { onN++; if (isDaylight(T[t] + stepSec / 2, ctx.lat, ctx.lon, cache)) dayN++; }
+      out.daylightFrac = onN ? dayN / onN : null;
+      const offs = [];
+      for (const r of dev.runs) {
+        const s = sunTimes(r.t0, ctx.lat, ctx.lon);
+        if (s.set) offs.push((r.t0 - s.set) / 60);
+      }
+      // only meaningful near dusk: runs starting within ±3 h of sunset
+      const near = offs.filter(o => Math.abs(o) <= 180);
+      out.sunsetOffsetMin = near.length >= Math.max(2, dev.runs.length * 0.4) ? median(near) : null;
+    }
+    if (ctx && ctx.hourly) {
+      out.corrTemp = hourlyCorrelation(T, w, valid, stepSec, ctx.hourly, "temp");
+      out.corrRad = hourlyCorrelation(T, w, valid, stepSec, ctx.hourly, "rad");
+    }
+    let wdOn = 0, wdN = 0, weOn = 0, weN = 0;
+    for (let t = 0; t < T.length; t++) {
+      if (!valid[t]) continue;
+      const day = new Date(T[t] * 1000).getDay(), weekend = day === 0 || day === 6;
+      if (weekend) { weN++; if (on(t)) weOn++; } else { wdN++; if (on(t)) wdOn++; }
+    }
+    if (wdN >= 86400 / stepSec && weN >= 86400 / stepSec) {
+      out.weekdayDuty = wdOn / wdN; out.weekendDuty = weOn / weN;
+    }
+    return out;
+  }
+
+  // Human-readable evidence for a card ("why this guess").
+  function contextReasons(c) {
+    const r = [];
+    if (c.daylightFrac != null) {
+      if (c.daylightFrac >= 0.75) r.push(`läuft bei Tageslicht (${Math.round(c.daylightFrac * 100)} %)`);
+      else if (c.daylightFrac <= 0.25) r.push(`läuft im Dunkeln (${Math.round((1 - c.daylightFrac) * 100)} %)`);
+    }
+    if (c.sunsetOffsetMin != null && Math.abs(c.sunsetOffsetMin) <= 75)
+      r.push(`startet bei Sonnenuntergang (${c.sunsetOffsetMin >= 0 ? "+" : "−"}${Math.round(Math.abs(c.sunsetOffsetMin))} min)`);
+    if (c.corrRad != null && c.corrRad >= 0.45) r.push(`folgt der Sonneneinstrahlung (r = ${c.corrRad.toFixed(2)})`);
+    if (c.corrTemp != null && c.corrTemp <= -0.3) r.push(`stärker bei Kälte (r = ${c.corrTemp.toFixed(2)})`);
+    if (c.corrTemp != null && c.corrTemp >= 0.4) r.push(`stärker bei Wärme (r = ${c.corrTemp.toFixed(2)})`);
+    if (c.weekdayDuty != null) {
+      if (c.weekdayDuty >= 0.08 && c.weekendDuty < 0.35 * c.weekdayDuty) r.push("vor allem werktags");
+      else if (c.weekendDuty >= 0.08 && c.weekdayDuty < 0.35 * c.weekendDuty) r.push("vor allem am Wochenende");
+    }
+    return r;
+  }
+
   // ---------- 6. appliance candidates ----------
   // Fuzzy match of a pattern against typical appliance behaviour. The
   // memberships encode common timer/cycle habits (e.g. fridge compressors
@@ -481,32 +600,50 @@
     return trap(rel(h) + 1e-9, 0, rel(b), rel(c), rel(d) || 24);
   }
 
+  // Context factor: x when the condition holds, y when it is known to be
+  // false, 1 when the feature is unknown (no location / weather).
+  const when = (known, cond, x, y = 1) => (known ? (cond ? x : y) : 1);
+  const cold = f => when(f.corrTemp != null, f.corrTemp <= -0.3, 1.7, f.corrTemp >= 0.3 ? 0.5 : 1);
+  const sunny = f => when(f.dayFrac != null, f.dayFrac >= 0.75, 1.6, f.dayFrac <= 0.4 ? 0.35 : 1);
+
   const APPLIANCES = [
     { id: "fridge", name: "Kühl-/Gefrierschrank",
       m: f => f.taktend * trap(f.periodMin, 15, 30, 90, 150) * trap(f.duty, 0.1, 0.25, 0.65, 0.85) },
     { id: "pump", name: "Heizungs-/Umwälzpumpe",
-      m: f => Math.max(f.taktend * trap(f.periodMin, 60, 120, 360, 480), 0.5 * f.dauer) * (f.narrow ? 1 : 0.7) },
+      m: f => Math.max(f.taktend * trap(f.periodMin, 60, 120, 360, 480), 0.5 * f.dauer) * (f.narrow ? 1 : 0.7) * cold(f) },
     { id: "heatpump", name: "Wärmepumpe / Klimagerät",
-      m: f => Math.max(f.taktend * trap(f.periodMin, 40, 90, 300, 420), 0.4 * f.dauer) * (f.broad ? 1 : 0.5) },
+      m: f => Math.max(f.taktend * trap(f.periodMin, 40, 90, 300, 420), 0.4 * f.dauer) * (f.broad ? 1 : 0.5) * cold(f) },
     { id: "pv", name: "PV-Wechselrichter",
-      m: f => f.daily * trapHour(f.start, 5, 7, 10, 12) * trap(f.hours, 5, 7, 14, 16) * (f.broad ? 1 : 0.4) },
-    { id: "aquarium", name: "Aquarium-/Pflanzenlicht (Timer)",
-      m: f => f.daily * trapHour(f.start, 5, 6, 12, 14) * trap(f.hours, 5, 8, 13, 15) },
+      m: f => Math.max(f.daily * trapHour(f.start, 5, 7, 10, 12) * trap(f.hours, 5, 7, 14, 16), f.corrRad >= 0.5 ? 0.6 : 0) *
+        (f.broad ? 1 : 0.4) * when(f.corrRad != null, f.corrRad >= 0.5, 2.5, f.corrRad < 0.15 ? 0.3 : 1) *
+        when(f.dayFrac != null, f.dayFrac < 0.6, 0.2) },
+    { id: "aquarium", name: "Aquarium-Beleuchtung (Timer)",
+      m: f => f.daily * trapHour(f.start, 5, 6, 12, 14) * trap(f.hours, 5, 8, 13, 15) * sunny(f) },
+    { id: "grow", name: "Pflanzen-/Grow-Lampe",
+      m: f => f.daily * trap(f.hours, 9, 11, 18, 20) * sunny(f) * when(f.corrRad != null, f.corrRad >= 0.5, 0.4) },
     { id: "tv", name: "TV / Unterhaltung",
-      m: f => f.daily * trapHour(f.start, 15, 17, 21, 22) * trap(f.hours, 1, 2, 6, 8) },
-    { id: "light", name: "Beleuchtung (LED/Dimmer)",
-      m: f => f.daily * trapHour(f.start, 14, 16, 20, 21) * trap(f.hours, 2, 3, 8, 10) * (f.broad ? 1 : 0.6) },
+      m: f => f.daily * trapHour(f.start, 15, 17, 21, 22) * trap(f.hours, 1, 2, 6, 8) *
+        when(f.dayFrac != null, f.dayFrac <= 0.3, 1.2, f.dayFrac >= 0.7 ? 0.5 : 1) },
+    { id: "light", name: "Raumbeleuchtung (LED/Dimmer)",
+      m: f => f.daily * trapHour(f.start, 14, 16, 20, 21) * trap(f.hours, 2, 3, 8, 10) * (f.broad ? 1 : 0.6) *
+        (f.sunset ? 2.2 : 1) * when(f.dayFrac != null, f.dayFrac >= 0.7, 0.25, f.dayFrac <= 0.3 ? 1.3 : 1) },
     { id: "night", name: "Nachtspeicher / Boiler (Nachtstrom)",
-      m: f => f.daily * trapHour(f.start, 20, 21, 1, 3) * trap(f.hours, 3, 5, 9, 11) },
+      m: f => f.daily * trapHour(f.start, 20, 21, 1, 3) * trap(f.hours, 3, 5, 9, 11) * cold(f) *
+        when(f.dayFrac != null, f.dayFrac >= 0.6, 0.3) },
     { id: "coffee", name: "Kaffeemaschine / Wasserkocher",
       m: f => Math.max(f.daily, 0.5 * f.sporadic) * trapHour(f.start, 4, 5, 9, 10) * trap(f.hours, 0, 0.5, 2, 4) },
+    { id: "office", name: "Homeoffice / PC-Arbeitsplatz",
+      m: f => Math.max(f.daily, 0.5 * f.sporadic) * trapHour(f.start, 6, 7, 10, 13) * trap(f.hours, 3, 5, 10, 12) *
+        when(f.weekdayDuty != null, f.weekdayOnly, 1.6, 0.2) },
+    { id: "ac", name: "Klimaanlage / Ventilator",
+      m: f => (f.corrTemp != null && f.corrTemp >= 0.4 ? 0.9 * f.corrTemp : 0) * (f.dauer ? 0.5 : 1) },
     { id: "charger", name: "Ladegerät / Schaltnetzteil",
       m: f => (f.narrow ? 1 : 0.3) * Math.max(f.sporadic * 0.7, f.daily * trapHour(f.start, 19, 21, 1, 3)) },
     { id: "ev", name: "E-Auto / Wallbox",
       m: f => (f.broad ? 1 : 0.3) * trap(f.medianRunMin, 120, 240, 600, 900) *
         Math.max(0.6 * f.sporadic, 0.5 * f.daily * trapHour(f.start, 16, 18, 23, 1)) },
     { id: "washer", name: "Wasch-/Spülmaschine, Trockner",
-      m: f => f.sporadic * trap(f.medianRunMin, 30, 60, 180, 300) },
+      m: f => f.sporadic * trap(f.medianRunMin, 30, 60, 180, 300) * (f.weekendOnly ? 1.2 : 1) },
     { id: "router", name: "Router / NAS / PC (Dauerbetrieb)",
       m: f => f.dauer * (f.narrow ? 1 : 0.7) },
     { id: "tool", name: "Staubsauger / Werkzeug / Föhn",
@@ -532,7 +669,17 @@
       kind = "dauer";
     }
     const bw = dev.freqHiMHz - dev.freqLoMHz;
+    const c = dev.context || {};
+    // For a spike the source runs when the pattern is OFF: invert its context.
+    const inv = dev.polarity === "spike";
+    const flip = v => (v == null ? null : inv ? -v : v);
     const f = {
+      dayFrac: c.daylightFrac == null ? null : inv ? 1 - c.daylightFrac : c.daylightFrac,
+      sunset: !inv && c.sunsetOffsetMin != null && Math.abs(c.sunsetOffsetMin) <= 75,
+      corrRad: flip(c.corrRad), corrTemp: flip(c.corrTemp),
+      weekdayDuty: c.weekdayDuty,
+      weekdayOnly: c.weekdayDuty != null && c.weekdayDuty >= 0.08 && c.weekendDuty < 0.35 * c.weekdayDuty,
+      weekendOnly: c.weekdayDuty != null && c.weekendDuty >= 0.08 && c.weekdayDuty < 0.35 * c.weekendDuty,
       daily: kind === "taeglich" ? 1 : 0, taktend: kind === "taktend" ? 1 : 0,
       dauer: kind === "dauer" ? 1 : 0, sporadic: kind === "sporadisch" ? 1 : 0,
       start, hours, duty: dev.duty, medianRunMin: dev.medianRunMin,
@@ -602,12 +749,18 @@
     devices = devices.filter(d => d.polarity === "dip" || !dips.some(p =>
       p.carrierLo <= d.carrierHi && p.carrierHi >= d.carrierLo && pearson(p.activation, d.activation) < -0.5));
     devices.push(...dailyBandScan(residual, devices, { T, stepSec, groups, g, B, nT, o, valid }));
-    for (const d of devices) delete d.activation;
+    for (const d of devices) {
+      d.context = contextFeatures(d, T, valid, stepSec, o.context);
+      d.reasons = contextReasons(d.context);
+      d.candidates = suggestAppliances(d);
+      delete d.activation; delete d._onThreshold;
+    }
+    diag.context = o.context ? { location: o.context.lat != null, weather: !!(o.context.hourly && o.context.hourly.length) } : null;
     devices.sort((a, b) => b.confidence - a.confidence);
     return { devices, diag };
   }
 
-  const api = { detectDevicesV3, suggestAppliances, APPLIANCES, nmf, autocorr, peakWindow, classify, DEFAULTS };
+  const api = { detectDevicesV3, suggestAppliances, contextFeatures, contextReasons, sunTimes, APPLIANCES, nmf, autocorr, peakWindow, classify, DEFAULTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PlcDetect = api;
 })(typeof window !== "undefined" ? window : globalThis);

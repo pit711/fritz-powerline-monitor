@@ -4,7 +4,7 @@
 process.env.TZ = "UTC";
 const test = require("node:test");
 const assert = require("node:assert");
-const { detectDevicesV3, suggestAppliances, nmf, peakWindow } = require("../detect.js");
+const { detectDevicesV3, suggestAppliances, sunTimes, nmf, peakWindow } = require("../detect.js");
 
 const N = 200, G = 4, STEP = 900;
 const freq = c => (c * G + 74) / 40.96;
@@ -138,4 +138,57 @@ test("candidate shares never exceed 100 % and leave room for unknown", () => {
   const c = suggestAppliances(dev({ kind: "taeglich", window: { start: 8, end: 18, hours: 10 } }));
   const sum = c.reduce((t, x) => t + x.p, 0);
   assert.ok(c.length >= 1 && sum < 1, String(sum));
+});
+
+test("sun times match published values within a few minutes", () => {
+  // Munich 2026-06-21: sunrise 05:12, sunset 21:17 CEST (timeanddate.com) = 03:12 / 19:17 UTC
+  const s = sunTimes(Date.UTC(2026, 5, 21, 12) / 1000, 48.14, 11.58);
+  const utcMin = ts => new Date(ts * 1000).getUTCHours() * 60 + new Date(ts * 1000).getUTCMinutes();
+  assert.ok(Math.abs(utcMin(s.rise) - (3 * 60 + 12)) <= 5, String(utcMin(s.rise)));
+  assert.ok(Math.abs(utcMin(s.set) - (19 * 60 + 17)) <= 5, String(utcMin(s.set)));
+  assert.deepStrictEqual(sunTimes(Date.UTC(2026, 5, 21, 12) / 1000, 78, 15), { polar: "day" });
+});
+
+test("context: daylight lamp → aquarium/grow, dusk lamp → room lighting", () => {
+  const ctx = { lat: 48.14, lon: 11.58, hourly: null };   // UTC test clock; Munich November ≈ 06:20–15:30 UTC daylight
+  const dayLamp = makeWeek({ devices: [{ lo: 60, hi: 90, depth: 4, on: h => h >= 8 && h < 14 }] });
+  const d1 = detectDevicesV3(dayLamp, { context: ctx }).devices.find(d => overlaps(d, 60, 90));
+  assert.ok(d1.context.daylightFrac > 0.9, String(d1.context.daylightFrac));
+  assert.ok(["aquarium", "grow"].includes(d1.candidates[0].id), JSON.stringify(d1.candidates));
+  assert.ok(d1.reasons.some(r => r.startsWith("läuft bei Tageslicht")));
+
+  const duskLamp = makeWeek({ devices: [{ lo: 60, hi: 90, depth: 4, on: h => h >= 15 && h < 21 }] });
+  const d2 = detectDevicesV3(duskLamp, { context: ctx }).devices.find(d => overlaps(d, 60, 90));
+  assert.ok(d2.context.daylightFrac < 0.3, String(d2.context.daylightFrac));
+  assert.strictEqual(d2.candidates[0].id, "light", JSON.stringify(d2.candidates));
+});
+
+test("context: activity that follows radiation → PV inverter, that follows cold → heating", () => {
+  const rad = h => Math.max(0, Math.sin(Math.PI * (h - 6) / 10)) * 500;       // daylight bell 06–16 UTC
+  const temp = (h, day) => (day % 2 ? -5 : 8) + 3 * Math.sin(Math.PI * h / 24); // cold and mild days alternate
+  const t0 = Date.UTC(2026, 10, 2) / 1000;
+  const hourly = [];
+  for (let t = t0; t < t0 + 7 * 86400; t += 3600) {
+    const h = new Date(t * 1000).getUTCHours(), day = Math.floor((t - t0) / 86400);
+    hourly.push({ ts: t, rad: rad(h), temp: temp(h, day) });
+  }
+  const pv = makeWeek({ devices: [{ lo: 30, hi: 190, depth: 4, on: h => rad(h) > 150 }] });
+  const d = detectDevicesV3(pv, { context: { lat: 48.14, lon: 11.58, hourly } }).devices
+    .find(x => overlaps(x, 30, 190) && x.polarity === "dip");
+  assert.ok(d.context.corrRad > 0.6, String(d.context.corrRad));
+  assert.strictEqual(d.candidates[0].id, "pv", JSON.stringify(d.candidates));
+
+  const heat = makeWeek({ devices: [{ lo: 60, hi: 90, depth: 4,
+    on: (h, t) => Math.floor((t - t0) / 86400) % 2 === 1 && Math.floor(t / 2700) % 2 === 0 }] });
+  const e = detectDevicesV3(heat, { context: { lat: 48.14, lon: 11.58, hourly } }).devices.find(x => overlaps(x, 60, 90));
+  assert.ok(e.context.corrTemp < -0.3, String(e.context.corrTemp));
+  assert.ok(e.reasons.some(r => r.startsWith("stärker bei Kälte")));
+});
+
+test("without context everything still works and features are null", () => {
+  const d = detectDevicesV3(makeWeek({ devices: [{ lo: 60, hi: 90, depth: 4, on: h => h >= 8 && h < 18 }] }))
+    .devices.find(x => overlaps(x, 60, 90));
+  assert.strictEqual(d.context.daylightFrac, null);
+  assert.strictEqual(d.context.corrRad, null);
+  assert.ok(d.candidates.length >= 1);
 });
