@@ -144,6 +144,7 @@
   .dev-card .hours-axis { display: flex; justify-content: space-between; color: #6e7681; font-size: 9.5px; }
   .dev-card .conf { height: 4px; background: #21262d; border-radius: 2px; overflow: hidden; }
   .dev-card .conf i { display: block; height: 100%; background: var(--c); }
+  .hidden-forever { display: none !important; }
 </style>
 </head>
 <body>
@@ -170,12 +171,16 @@
 </nav>
 
 <div id="errBox"></div>
+<div id="noSpectrumNote" class="card hidden" style="margin:10px 16px 0; color:#c9d1d9">
+  <b id="backendName"></b>: Dieser Adapter-Typ liefert nur Datenraten, kein Spektrum je Träger.
+  Wasserfall und Geräte-Erkennung sind deshalb ausgeblendet; Datenrate und Ping werden normal aufgezeichnet.
+</div>
 <div id="wfTooltip" class="wf-tooltip" style="display:none"></div>
 
 <main>
   <!-- ============= LIVE ============= -->
   <section data-tab="live">
-    <div class="card">
+    <div class="card needs-spectrum">
       <h2>SNR-Spektrum (dB pro OFDM-Träger)
         <span class="right" id="liveSpecMeta"></span>
       </h2>
@@ -187,7 +192,7 @@
         <span><i style="background:rgba(240,136,62,0.18)"></i>Tx Min/Max</span>
       </div>
     </div>
-    <div class="card">
+    <div class="card needs-spectrum">
       <h2>Wasserfall (rollende SNR-Historie)
         <div class="toggle" id="liveWfToggle">
           <button data-dir="rx" class="active">Rx</button>
@@ -272,7 +277,7 @@
         <span><i style="background:rgba(210,168,255,.18)"></i>Min/Max-Band</span>
       </div>
     </div>
-    <div class="card">
+    <div class="card needs-spectrum">
       <h2>Wasserfall (Frequenz × Zeit, neueste oben)
         <div class="toggle" id="heatDirToggle">
           <button data-dir="rx" class="active">Rx</button>
@@ -322,7 +327,7 @@
       </div>
       <div id="devResults" class="hidden" style="margin-top:12px; color:#c9d1d9; font-size:12.5px;"></div>
     </div>
-    <div class="card">
+    <div class="card needs-spectrum">
       <h2>Spektrum-Snapshot
         <span class="right" id="snapMeta">– zum Anzeigen in Heatmap klicken –</span>
       </h2>
@@ -350,7 +355,7 @@
         <h2>Powerline-Adapter</h2>
         <div id="infoAdapters"></div>
       </div>
-      <div class="card">
+      <div class="card needs-spectrum">
         <h2>Spektrum-Eigenschaften</h2>
         <div class="kv" id="infoSpectrum"></div>
       </div>
@@ -378,7 +383,7 @@
         <h2>Service & Datenbank</h2>
         <div class="kv" id="infoService"></div>
       </div>
-      <div class="card" style="grid-column: 1 / -1;">
+      <div class="card needs-spectrum" style="grid-column: 1 / -1;">
         <h2>Notches & Amateurfunk-Bänder
           <span class="right" style="color:#6e7681">aus aktueller Messung erkannt</span>
         </h2>
@@ -585,6 +590,7 @@ let liveRateWindow = 15;   // minutes (15 or 60)
 let livePingWindow = 15;
 
 function drawLiveSpectrum(d) {
+  if (!d || !d.carrier_count) return;  // rate-only backend: no spectrum
   const c = $("liveSpec");
   const { ctx, w, h } = setupCanvas(c);
   clearBg(ctx, w, h);
@@ -806,6 +812,7 @@ function recolorLiveWaterfall() {
 }
 
 function pushWfRowFromSample(d) {
+  if (!d || !d.carrier_count) return;  // rate-only backend: no spectrum
   const g = d.granularity || 4;
   const rx = scaleArr(d.rx_mean, g, popcount(d.rx_slot_mask||1));
   const tx = scaleArr(d.tx_mean, g, popcount(d.tx_slot_mask||1));
@@ -1088,6 +1095,7 @@ function drawArchRate(data) {
 }
 
 function drawHeat(data) {
+  if (data && !data.carrier_count) { archGeom = null; return; }  // rate-only backend
   const c = $("archHeat");
   const { ctx, w, h } = setupCanvas(c);
   clearBg(ctx, w, h);
@@ -2227,6 +2235,19 @@ startLive();
 refreshStats();
 setInterval(refreshStats, 5000);
 selectTab("live");
+
+// Backend capabilities: rate-only adapters (Broadcom, G.hn) have no spectrum.
+fetch("/api/info").then(r => r.json()).then(info => {
+  if (info.backend && info.backend !== "avm") {
+    document.querySelector("header h1").firstChild.textContent = info.backend_label || info.backend;
+  }
+  if (info.has_spectrum === false) {
+    $$(".needs-spectrum").forEach(el => el.classList.add("hidden"));
+    $("devDetectToggle").classList.add("hidden-forever");
+    $("backendName").textContent = info.backend_label || info.backend;
+    $("noSpectrumNote").classList.remove("hidden");
+  }
+}).catch(() => { /* older server without capability info: assume spectrum */ });
 </script>
 </body>
 </html>

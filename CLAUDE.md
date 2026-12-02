@@ -59,6 +59,19 @@ curl -s http://127.0.0.1:8089/api/insights  | jq
 curl -sN http://127.0.0.1:8089/api/live     | head -c 800   # SSE stream
 ```
 
+## Backends
+
+`backends/` holds one class per adapter protocol, selected by `cfg["backend"]` (`backends/__init__.py` registry, lazy imports):
+
+| name | file | transport | spectrum |
+|---|---|---|---|
+| `avm` | `avm.py` (`FritzPlc` lives here) | HTTP `/net/plc_json.lua` | yes, raw AVM integers kept (`raw_avm`) |
+| `qca` | `qca_l2.py` | raw Ethernet 0x88E1, Qualcomm vendor MMEs (port of qca/open-plc-utils, BSD) | yes, modulation → dB table from `SignalToNoise2.c` |
+| `homeplug` | `homeplug_l2.py` | raw Ethernet: standard `CM_NW_STATS`, else Broadcom 0x8912 (protocol as in pla-util, not copied) | no |
+| `devolo` | `devolo.py` | mDNS `_dvl-plcnetapi._tcp` + HTTP + own protobuf decoder (protocol as in devolo_plc_api, not copied — GPL) | no |
+
+Interface in `backends/base.py`: `discover()`, `read() -> make_sample(...)`, `reset()`, `adapters()`. Non-AVM spectra come in dB per carrier (index i = carrier 74 + i·g) and `sample_to_raw()` in monitor.py encodes them into the AVM integer convention (mean × g·4·6, mask 0x3F), so DB, dashboard and detector are unchanged. Rate-only backends store `carrier_count = 0` and a NULL spectrum; `/api/info.has_spectrum` makes the dashboard hide spectrum cards. Raw-Ethernet backends need Linux + root/`CAP_NET_RAW` (`l2.L2Socket`). Only `avm` is confirmed on hardware; the others are tested with synthetic frames only.
+
 ## Architecture
 
 ### One file, layered top-to-bottom

@@ -39,6 +39,9 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
+from backends import BACKENDS, BackendError, backend_class, make_backend
+from backends.avm import FritzPlc
+
 # When frozen by PyInstaller, read-only resources (dashboard.html) live inside
 # the bundle (sys._MEIPASS) while user data lives next to the executable. When
 # running as a normal script, everything shares one directory.
@@ -59,7 +62,10 @@ _SYSTEM = platform.system()  # "Linux" | "Darwin" | "Windows"
 PASSWORD_SCHEME = "scrypt-hmac-sha256-v1"
 
 DEFAULT_CONFIG = {
-    "host": "fritz.powerline",          # IP or hostname of the FRITZ!Powerline adapter
+    "backend": "avm",                    # avm | qca | homeplug | devolo (see backends/)
+    "host": "fritz.powerline",          # IP/hostname for HTTP backends (avm, devolo)
+    "iface": None,                       # NIC facing the adapter, raw-Ethernet backends (qca, homeplug)
+    "mains_hz": 50,                      # 50 (EU) or 60 (US): number of tone-map slots per half-cycle
     "password_enc": None,                # encrypted via setup wizard (see PASSWORD_SCHEME)
     "password_scheme": None,
     "local_mac": None,                   # auto-discovered if null
@@ -107,6 +113,20 @@ _TEXTS = {
     "scan_nosubnet":  {"de": "    … scanne {n} Hosts parallel (kein Subnetz erkannt)",
                        "en": "    … scanning {n} hosts in parallel (subnet not detected)"},
     "found_fritz":    {"de": "Gefundene FRITZ-Geräte", "en": "Found FRITZ devices"},
+    "step_0":         {"de": " 0) Adapter-Typ", "en": " 0) Adapter type"},
+    "step_0_hint":    {"de": "    Spektrum (Wasserfall, Geräte-Erkennung) gibt es nur bei AVM und Qualcomm-Chips;\n"
+                             "    die anderen liefern nur Datenraten.",
+                       "en": "    Spectrum (waterfall, device detection) is only available for AVM and Qualcomm chips;\n"
+                             "    the others provide PHY rates only."},
+    "backend_q":      {"de": "Welcher Adapter?", "en": "Which adapter?"},
+    "root_note":      {"de": "    Hinweis: braucht Linux und root bzw. CAP_NET_RAW (rohe Ethernet-Frames).",
+                       "en": "    Note: needs Linux and root or CAP_NET_RAW (raw Ethernet frames)."},
+    "iface_prompt":   {"de": "Netzwerkkarte zum Powerline-Adapter", "en": "Network interface facing the adapter"},
+    "devolo_host":    {"de": "IP/Hostname des devolo-Adapters", "en": "IP/hostname of the devolo adapter"},
+    "devolo_pw":      {"de": "Geräte-Kennwort (leer = keins)", "en": "Device password (empty = none)"},
+    "mains_q":        {"de": "Netzfrequenz: 50 Hz (Europa) oder 60 Hz (USA)?", "en": "Mains frequency: 50 Hz (Europe) or 60 Hz (US)?"},
+    "discover_fail":  {"de": "    ✗ Keine Adapter gefunden: {err}", "en": "    ✗ No adapters found: {err}"},
+    "sum_backend":    {"de": "Adapter-Typ", "en": "Adapter type"},
     "use_other":      {"de": "Anderen Host/IP verwenden? (leer = übernehmen)",
                        "en": "Use a different host/IP? (blank = keep)"},
     "nothing_found":  {"de": "  ⚠ nichts automatisch gefunden — bitte manuell eingeben.",
@@ -326,83 +346,6 @@ HAM_BANDS = [
 
 
 # ============================================================================
-# FRITZ!Powerline API client
-# ============================================================================
-
-class FritzPlc:
-    def __init__(self, host, password):
-        self.host, self.password = host, password
-        self.sid = None
-        self._lock = threading.Lock()  # serialize calls (device dislikes concurrency)
-
-    def _get(self, path):
-        with urllib.request.urlopen(f"http://{self.host}{path}", timeout=15) as r:
-            return r.read().decode()
-
-    def _post(self, path, params):
-        body = urllib.parse.urlencode(params).encode()
-        req = urllib.request.Request(f"http://{self.host}{path}", data=body)
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return r.read().decode()
-
-    def login(self):
-        xml = self._get("/login_sid.lua?version=2")
-        ch = re.search(r"<Challenge>([^<]+)", xml).group(1)
-        block = int(re.search(r"<BlockTime>(\d+)", xml).group(1))
-        if block:
-            log("auth", f"BlockTime={block}s, waiting…")
-            time.sleep(block + 1)
-            xml = self._get("/login_sid.lua?version=2")
-            ch = re.search(r"<Challenge>([^<]+)", xml).group(1)
-        h = hashlib.md5((ch + "-" + self.password).encode("utf-16le")).hexdigest()
-        xml = self._get(f"/login_sid.lua?version=2&response={ch}-{h}")
-        sid = re.search(r"<SID>([^<]+)", xml).group(1)
-        if sid == "0000000000000000":
-            raise RuntimeError("login failed — wrong password?")
-        self.sid = sid
-        log("auth", f"logged in, sid={sid}")
-
-    def cmd(self, params, retry=True):
-        with self._lock:
-            if not self.sid:
-                self.login()
-            params = dict(params, sid=self.sid)
-            body = self._post("/net/plc_json.lua", params)
-            if not body.strip():
-                if retry:
-                    self.sid = None
-                    self.login()
-                    params["sid"] = self.sid
-                    body = self._post("/net/plc_json.lua", params)
-                if not body.strip():
-                    return None
-            return json.loads(body)
-
-    def list_adapters(self):
-        return self.cmd({"Cmd": "ListAdapters"})
-
-    def get_handle(self, local, remote):
-        return self.cmd({
-            "Cmd": "RequestDataHandle",
-            "AdapterFrom": local, "AdapterTo": remote, "Coupling": "0",
-        })
-
-    def get_data(self, handle, granularity=4):
-        return self.cmd({
-            "Cmd": "RequestData",
-            "HandleId": str(handle["HandleId"]),
-            "ProcFunction": "7",
-            "RxSlotMask": str(handle["RxSlotMask"]),
-            "TxSlotMask": str(handle["TxSlotMask"]),
-            "CarrierStart": "0",
-            "CarrierCount": str(handle["CarrierCount"]),
-            "Granularity": str(granularity),
-            "UID": "1234",
-            "Coupling": "0",
-        })
-
-
-# ============================================================================
 # Schema + spectrum codec
 # ============================================================================
 
@@ -518,42 +461,44 @@ def db_connect():
     return conn
 
 
-def slot_by_proc(carrier_data, proc):
-    for s in carrier_data or []:
-        if s.get("ProcFunction") == proc:
-            return s["Carriers"]
-    return None
+def sample_to_raw(sample):
+    """Backend sample → (granularity, rx_mask, tx_mask, raw layers) in the AVM
+    integer convention the DB and dashboard use (see CLAUDE.md "SNR scaling").
+
+    AVM samples keep the device's raw arrays untouched. dB spectra from other
+    backends are encoded as if all 6 slots were active: mean = dB·g·4·6 with
+    mask 0x3F, min/max = dB·g·4. Returns (None, None, None, None) without spectrum.
+    """
+    if sample.get("raw_avm"):
+        r = sample["raw_avm"]
+        return r["granularity"], r["rx_slot_mask"], r["tx_slot_mask"], r["layers"]
+    spec = sample.get("spectrum")
+    if not spec:
+        return None, None, None, None
+    g = int(spec.get("granularity") or 4)
+    layers = {}
+    for name in LAYERS:
+        arr = (spec.get("layers") or {}).get(name)
+        factor = g * 4 * (FULL_SLOTS if name.endswith("_mean") else 1)
+        layers[name] = None if arr is None else [round(max(0.0, v or 0.0) * factor) for v in arr]
+    return g, FULL_SLOT_MASK, FULL_SLOT_MASK, layers
 
 
-def store_live(conn, ts, data, ping_ms=None):
-    rx = data.get("RxCarrierData") or []
-    tx = data.get("TxCarrierData") or []
-    layers = {
-        "rx_min": slot_by_proc(rx, 1),
-        "rx_max": slot_by_proc(rx, 2),
-        "rx_mean": slot_by_proc(rx, 4),
-        "tx_min": slot_by_proc(tx, 1),
-        "tx_max": slot_by_proc(tx, 2),
-        "tx_mean": slot_by_proc(tx, 4),
-    }
-    # Array length is the meaningful "carrier bins shown"; CarrierCount is the device's
-    # raw count which gets divided by Granularity when the device returns the arrays.
-    n = max((len(v) for v in layers.values() if v), default=0)
-    spec_blob = pack_spectrum(layers, n)
+def store_live(conn, ts, sample, ping_ms=None):
+    """Write one backend sample to samples_live. Returns (n_carriers, raw layers)."""
+    g, rx_mask, tx_mask, layers = sample_to_raw(sample)
+    # Array length is the meaningful "carrier bins shown" (CarrierCount / Granularity).
+    n = max((len(v) for v in (layers or {}).values() if v), default=0)
+    spec_blob = pack_spectrum(layers, n) if n else None
     conn.execute(
         "INSERT OR REPLACE INTO samples_live "
         "(ts, rx_phy, tx_phy, granularity, carrier_count, "
         "rx_slot_mask, tx_slot_mask, spectrum, ping_ms) "
         "VALUES (?,?,?,?,?,?,?,?,?)",
-        (
-            ts,
-            data.get("RxPhyRate"), data.get("TxPhyRate"),
-            data.get("Granularity"), n,
-            data.get("RxSlotMask"), data.get("TxSlotMask"),
-            spec_blob, ping_ms,
-        ),
+        (ts, sample.get("rx_phy"), sample.get("tx_phy"), g, n,
+         rx_mask, tx_mask, spec_blob, ping_ms),
     )
-    return n, layers, spec_blob
+    return n, (layers or {k: None for k in LAYERS})
 
 
 # ============================================================================
@@ -596,30 +541,14 @@ class Broadcaster:
 # Collector
 # ============================================================================
 
-def discover_adapters(fritz, cfg):
-    adapters = fritz.list_adapters()
-    if not adapters or "Adapters" not in adapters:
-        raise RuntimeError("ListAdapters: no data")
-    local = next((a for a in adapters["Adapters"] if a.get("isLocal") and a.get("active")), None)
-    remote = next((a for a in adapters["Adapters"] if not a.get("isLocal") and a.get("active")), None)
-    if not local or not remote:
-        raise RuntimeError(f"need 1 local + 1 remote active; got: {adapters['Adapters']}")
-    if not cfg.get("local_mac"):
-        cfg["local_mac"] = local["mac"]
-    if not cfg.get("remote_mac"):
-        cfg["remote_mac"] = remote["mac"]
-    log("disco", f"local={cfg['local_mac']} remote={cfg['remote_mac']} ({remote.get('usr','?')})")
-
-
-def collector_loop(cfg, fritz, broadcaster):
+def collector_loop(cfg, backend, broadcaster):
     conn = db_connect()
     try:
-        discover_adapters(fritz, cfg)
+        backend.discover()
     except Exception as e:
         log("disco", f"error: {e} — will retry")
 
     interval = float(cfg.get("poll_seconds", 3))
-    granularity = int(cfg.get("granularity", 4))
     ping_target = cfg.get("ping_target")
     ping_timeout = int(cfg.get("ping_timeout_seconds", 2))
 
@@ -627,38 +556,30 @@ def collector_loop(cfg, fritz, broadcaster):
         t0 = time.time()
         ping_ms = None
         try:
-            if not cfg.get("local_mac") or not cfg.get("remote_mac"):
-                discover_adapters(fritz, cfg)
-            handle = fritz.get_handle(cfg["local_mac"], cfg["remote_mac"])
-            if not handle or handle.get("Status") != 0:
-                raise RuntimeError(f"handle: {handle}")
-            data = fritz.get_data(handle, granularity=granularity)
-            if not data or data.get("Status") != 0:
-                raise RuntimeError(f"data: {data}")
-
+            sample = backend.read()
             if ping_target:
                 ping_ms = ping_once(ping_target, timeout=ping_timeout)
-
             ts = int(time.time())
-            n, layers, _ = store_live(conn, ts, data, ping_ms=ping_ms)
+            n, layers = store_live(conn, ts, sample, ping_ms=ping_ms)
+            g, rx_mask, tx_mask, _ = sample_to_raw(sample)
 
             # Push to SSE subscribers (small message — JSON arrays).
             if broadcaster.count() > 0:
                 broadcaster.publish({
                     "type": "sample",
                     "ts": ts,
-                    "rx_phy": data.get("RxPhyRate"),
-                    "tx_phy": data.get("TxPhyRate"),
+                    "rx_phy": sample.get("rx_phy"),
+                    "tx_phy": sample.get("tx_phy"),
                     "ping_ms": ping_ms,
-                    "granularity": data.get("Granularity"),
+                    "granularity": g,
                     "carrier_count": n,
-                    "rx_slot_mask": data.get("RxSlotMask"),
-                    "tx_slot_mask": data.get("TxSlotMask"),
+                    "rx_slot_mask": rx_mask,
+                    "tx_slot_mask": tx_mask,
                     **layers,
                 })
         except Exception as e:
             log("poll", f"error: {e}")
-            fritz.sid = None
+            backend.reset()
         elapsed = time.time() - t0
         time.sleep(max(0.5, interval - elapsed))
 
@@ -839,8 +760,7 @@ def fetch_range(conn, t_from, t_to, max_buckets=600, include_spectrum=True):
         if not n:
             n = r[4] or 0; granularity = r[3] or 4
         break
-    if not n:
-        return None
+    # n == 0: rate-only backend (no spectrum) — phy/ping series still valid
 
     # Build per-bucket aggregator
     class Acc:
@@ -962,8 +882,8 @@ def fetch_range(conn, t_from, t_to, max_buckets=600, include_spectrum=True):
         "bucket_seconds": target_bucket,
         "carrier_count": n,
         "granularity": granularity,
-        "freq_min_mhz": (0 * granularity + 74) / 40.96,
-        "freq_max_mhz": ((n - 1) * granularity + 74) / 40.96,
+        "freq_min_mhz": (0 * granularity + 74) / 40.96 if n else None,
+        "freq_max_mhz": ((n - 1) * granularity + 74) / 40.96 if n else None,
         "phy": phy,
         "rx_heat": rx_heat,
         "tx_heat": tx_heat,
@@ -974,9 +894,9 @@ def fetch_range(conn, t_from, t_to, max_buckets=600, include_spectrum=True):
 
 
 class DeviceInfoCache:
-    """Caches the (slow) FRITZ ListAdapters call."""
-    def __init__(self, fritz):
-        self.fritz = fritz
+    """Caches the (slow) adapter listing of the backend."""
+    def __init__(self, backend):
+        self.backend = backend
         self._data = None
         self._at = 0
         self._lock = threading.Lock()
@@ -986,9 +906,9 @@ class DeviceInfoCache:
             if self._data and time.time() - self._at < ttl:
                 return self._data
             try:
-                d = self.fritz.list_adapters()
-                if d and "Adapters" in d:
-                    self._data = d["Adapters"]
+                d = self.backend.adapters()
+                if d:
+                    self._data = d
                     self._at = time.time()
             except Exception as e:
                 log("devinfo", f"refresh error: {e}")
@@ -1061,8 +981,8 @@ def compute_insights(conn, cfg, devcache):
         "adapters": [
             {
                 "mac": a.get("mac"),
-                "model": a.get("usr"),
-                "is_local": a.get("isLocal"),
+                "model": a.get("usr") or a.get("model"),
+                "is_local": a.get("isLocal", a.get("local")),
                 "status": a.get("status"),
                 "coupling": a.get("couplingClass"),
                 "remote_adapters": a.get("remoteAdapters"),
@@ -1239,7 +1159,10 @@ class Handler(BaseHTTPRequestHandler):
 
             if u.path == "/api/info":
                 cfg = self.server.cfg
+                bcls = self.server.backend_cls
                 return self._send(200, {
+                    "backend": bcls.name, "backend_label": bcls.label,
+                    "has_spectrum": bcls.has_spectrum,
                     "host": cfg.get("host"),
                     "local_mac": cfg.get("local_mac"),
                     "remote_mac": cfg.get("remote_mac"),
@@ -1366,12 +1289,13 @@ class ThreadingServer(ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
 
 
-def serve(cfg, broadcaster, devcache):
+def serve(cfg, broadcaster, devcache, backend_cls=None):
     addr = (cfg.get("bind_addr", "0.0.0.0"), int(cfg.get("http_port", 8089)))
     srv = ThreadingServer(addr, Handler)
     srv.cfg = cfg
     srv.broadcaster = broadcaster
     srv.devcache = devcache
+    srv.backend_cls = backend_cls or backend_class(cfg.get("backend") or "avm")
     log("http", f"listening on http://{addr[0]}:{addr[1]}/")
     srv.serve_forever()
 
@@ -1573,6 +1497,23 @@ def setup_wizard():
             sys.exit(T("aborted"))
         print()
 
+    # ---- 0) Backend ----
+    print(T("step_0"))
+    print(T("step_0_hint"))
+    classes = []
+    for n in BACKENDS:
+        try:
+            classes.append(backend_class(n))
+        except Exception as e:  # e.g. a backend module that fails to import
+            log("setup", f"backend {n} unavailable: {e}")
+    spec_lbl = ("Spektrum", "nur Raten") if _LANG == "de" else ("spectrum", "rates only")
+    bcls = _pick(T("backend_q"), classes,
+                 lambda c: f"{c.label:<48} {spec_lbl[0] if c.has_spectrum else spec_lbl[1]}")
+    print()
+    if bcls.name != "avm":
+        host, password, local, remote, extra = _setup_non_avm(bcls)
+        return _setup_finish(bcls, host, password, local, remote, extra)
+
     # ---- 1) Host discovery ----
     print(T("step_1"))
     print(T("step_1_scan"))
@@ -1645,6 +1586,50 @@ def setup_wizard():
         print(T("inactive", n=len(inactive)))
     print()
 
+    local = {"mac": local.get("mac")}
+    remote = {"mac": remote.get("mac")} if remote else None
+    return _setup_finish(bcls, host, password, local, remote, {})
+
+
+def _setup_non_avm(bcls):
+    """Wizard steps for backends other than AVM: connection settings, then the
+    backend's own discovery to pick local/remote adapter."""
+    cfg = dict(DEFAULT_CONFIG, backend=bcls.name, local_mac=None, remote_mac=None)
+    password = None
+    if bcls.needs_root:
+        print(T("root_note"))
+        from backends.l2 import default_iface
+        cfg["iface"] = _prompt(T("iface_prompt"), default=default_iface() or "eth0")
+    else:
+        cfg["host"] = _prompt(T("devolo_host"), default="", allow_empty=True) or None
+        password = _prompt(T("devolo_pw"), default="", allow_empty=True) or None
+        cfg["password"] = password
+    hz = _prompt(T("mains_q"), default="50")
+    cfg["mains_hz"] = 60 if hz.strip().startswith("6") else 50
+    print()
+    print(T("step_3"))
+    while True:
+        try:
+            adapters = bcls(cfg).discover()
+            break
+        except Exception as e:
+            print(T("discover_fail", err=e))
+            if not _yes(_prompt(T("retry_q"), default="yes")):
+                sys.exit(T("aborted"))
+    fmt = lambda a: f"{a.get('mac')}  {(a.get('model') or a.get('name') or '?'):<20}"
+    locals_ = [a for a in adapters if a.get("local")] or adapters
+    local = _pick(T("local_adapters"), locals_, fmt)
+    remotes = [a for a in adapters if a is not local and not a.get("local")]
+    remote = _pick(T("remote_adapters"), remotes, fmt) if remotes else None
+    if not remotes:
+        print(T("no_remote"))
+    print()
+    extra = {"iface": cfg.get("iface"), "mains_hz": cfg["mains_hz"]}
+    return cfg.get("host"), password, local, remote, extra
+
+
+def _setup_finish(bcls, host, password, local, remote, extra):
+    """Shared last wizard steps: port, ping target, summary, write config.json."""
     # ---- 4) Optional settings ----
     print(T("step_4"))
     port = _prompt(T("port_prompt"), default="8089")
@@ -1661,8 +1646,13 @@ def setup_wizard():
 
     # ---- 5) Summary + confirm ----
     print(T("step_5"))
-    print(f"    {T('sum_host'):<13} {host}")
-    print(f"    {T('sum_password'):<13} {password}   {T('sum_password_note')}")
+    print(f"    {T('sum_backend'):<13} {bcls.label}")
+    if host:
+        print(f"    {T('sum_host'):<13} {host}")
+    if extra.get("iface"):
+        print(f"    {'iface':<13} {extra['iface']}")
+    if password:
+        print(f"    {T('sum_password'):<13} {password}   {T('sum_password_note')}")
     print(f"    {T('sum_local'):<13} {local.get('mac')}")
     print(f"    {T('sum_remote'):<13} {remote.get('mac') if remote else '—'}")
     print(f"    {T('sum_port'):<13} {port}")
@@ -1672,10 +1662,12 @@ def setup_wizard():
         sys.exit(T("aborted"))
 
     cfg = dict(DEFAULT_CONFIG)
+    cfg.update(extra)
     cfg.update({
+        "backend": bcls.name,
         "host": host,
-        "password_enc": encrypt_password(password),
-        "password_scheme": PASSWORD_SCHEME,
+        "password_enc": encrypt_password(password) if password else None,
+        "password_scheme": PASSWORD_SCHEME if password else None,
         "http_port": int(port),
         "ping_target": ping_target,
         "local_mac": local.get("mac"),
@@ -1691,7 +1683,8 @@ def setup_wizard():
 
     print()
     print(T("saved_config", path=CONFIG_PATH))
-    print(T("saved_secret", path=SECRET_PATH))
+    if password:
+        print(T("saved_secret", path=SECRET_PATH))
     print()
     print(T("next_steps"))
     print(T("next_test"))
@@ -1711,7 +1704,11 @@ def load_config():
         sys.exit(T("err_legacy_pw"))
     enc = cfg.get("password_enc")
     if not enc:
-        sys.exit(T("err_no_pw"))
+        # only the AVM web API always needs a login; devolo is optional, L2 has none
+        if cfg.get("backend", "avm") == "avm":
+            sys.exit(T("err_no_pw"))
+        cfg["password"] = None
+        return cfg
     try:
         cfg["password"] = decrypt_password(enc)
     except Exception as e:
@@ -1742,26 +1739,26 @@ def main():
         rollup(conn, cfg)
         return
 
-    fritz = FritzPlc(cfg["host"], cfg["password"])
+    try:
+        backend = make_backend(cfg)
+    except BackendError as e:
+        sys.exit(f"backend: {e}")
     if args.once:
-        fritz.login()
-        adapters = fritz.list_adapters()
-        print(json.dumps(adapters, indent=2))
-        local = cfg.get("local_mac") or next(a["mac"] for a in adapters["Adapters"] if a.get("isLocal"))
-        remote = cfg.get("remote_mac") or next(a["mac"] for a in adapters["Adapters"] if not a.get("isLocal"))
-        h = fritz.get_handle(local, remote)
-        d = fritz.get_data(h, granularity=int(cfg.get("granularity", 4)))
-        print(f"PhyRate Rx={d.get('RxPhyRate')} Tx={d.get('TxPhyRate')} "
-              f"carriers={d.get('CarrierCount')} g={d.get('Granularity')}")
+        print(json.dumps(backend.discover(), indent=2, default=str))
+        smp = backend.read()
+        g, _, _, layers = sample_to_raw(smp)
+        n = max((len(v) for v in (layers or {}).values() if v), default=0)
+        print(f"[{backend.label}] PhyRate Rx={smp.get('rx_phy')} Tx={smp.get('tx_phy')} "
+              f"carriers={n} g={g}")
         return
 
     db_connect()  # ensure schema
     broadcaster = Broadcaster()
-    devcache = DeviceInfoCache(fritz)
-    threading.Thread(target=collector_loop, args=(cfg, fritz, broadcaster), daemon=True).start()
+    devcache = DeviceInfoCache(backend)
+    threading.Thread(target=collector_loop, args=(cfg, backend, broadcaster), daemon=True).start()
     threading.Thread(target=rollup_scheduler, args=(cfg,), daemon=True).start()
     try:
-        serve(cfg, broadcaster, devcache)
+        serve(cfg, broadcaster, devcache, type(backend))
     except KeyboardInterrupt:
         log("main", "shutting down")
 
