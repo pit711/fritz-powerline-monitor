@@ -39,11 +39,29 @@ def _paths():
     return system, None, True
 
 
+def external_manager():
+    """Name of the service manager that already started this process, or None.
+
+    systemd sets INVOCATION_ID for every unit it starts, launchd sets
+    XPC_SERVICE_NAME. Installing our own launcher then would start a second
+    monitor (two clients on the adapter, port clash).
+    """
+    if os.environ.get("INVOCATION_ID"):
+        return "systemd"
+    if os.environ.get("XPC_SERVICE_NAME", "0") not in ("", "0"):
+        return "launchd"
+    return None
+
+
 def status():
-    """{"supported", "enabled", "path", "user_level"} for the setup page."""
+    """{"supported", "enabled", "path", "user_level", "external"} for the setup page."""
     system, path, user = _paths()
+    ext = external_manager()
+    if ext:
+        return {"supported": True, "enabled": True, "external": ext, "path": None,
+                "user_level": user, "system": system}
     return {"supported": path is not None, "enabled": bool(path and os.path.exists(path)),
-            "path": path, "user_level": user, "system": system}
+            "path": path, "user_level": user, "system": system, "external": None}
 
 
 def _run(cmd):
@@ -54,6 +72,8 @@ def _run(cmd):
 
 def enable(script_path, workdir):
     """Install the launcher. Returns status(). Raises RuntimeError with a hint."""
+    if external_manager():
+        return status()  # already started by a service manager: nothing to add
     system, path, user = _paths()
     if not path:
         raise RuntimeError(f"autostart is not supported on {system} — start the program manually")
@@ -98,6 +118,10 @@ def enable(script_path, workdir):
 
 def disable():
     """Remove the launcher again. Returns status()."""
+    ext = external_manager()
+    if ext:
+        raise RuntimeError(f"this monitor is started by {ext}; disable that service instead "
+                           "(e.g. systemctl disable fritz-powerline)")
     system, path, user = _paths()
     if not path or not os.path.exists(path):
         return status()

@@ -209,13 +209,16 @@ const TXT = {
   auto_hint: { de: "Startet den Monitor bei jedem Systemstart bzw. jeder Anmeldung, damit keine Messung verloren geht.",
                en: "Starts the monitor at every boot or login so no data is lost." },
   auto_on: { de: "Autostart einrichten", en: "Enable autostart" }, auto_off: { de: "Autostart entfernen", en: "Remove autostart" },
-  auto_is_on: { de: "aktiv", en: "enabled" }, auto_unsupported: { de: "Auf diesem System nicht verfügbar.", en: "Not available on this system." },
+  auto_is_on: { de: "aktiv", en: "enabled" },
+  auto_external: { de: "Läuft bereits als Dienst ({m}) und startet automatisch – nichts weiter zu tun.",
+                   en: "Already runs as a service ({m}) and starts automatically – nothing to do." }, auto_unsupported: { de: "Auf diesem System nicht verfügbar.", en: "Not available on this system." },
   dash_b: { de: "Zum Dashboard", en: "Open dashboard" },
 };
+let langExplicit = false;   // ?lang or a saved choice beats the language in config.json
 let LANG = (() => {
   const q = new URLSearchParams(location.search).get("lang");
-  if (q === "de" || q === "en") return q;
-  try { const s = localStorage.getItem("uiLang"); if (s === "de" || s === "en") return s; } catch (e) {}
+  if (q === "de" || q === "en") { langExplicit = true; return q; }
+  try { const s = localStorage.getItem("uiLang"); if (s === "de" || s === "en") { langExplicit = true; return s; } } catch (e) {}
   return (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
 })();
 const t = (k, vars = {}) => (TXT[k] ? TXT[k][LANG] : k).replace(/\{(\w+)\}/g, (_, v) => vars[v]);
@@ -365,6 +368,7 @@ $("nbBtn").addEventListener("click", async () => {
 function renderAuto() {
   if (!state) return;
   const a = state.autostart;
+  if (a.external) { $("autoBtn").classList.add("hidden"); $("autoMsg").textContent = t("auto_external", { m: a.external }); return; }
   if (!a.supported) { $("autoBtn").classList.add("hidden"); $("autoMsg").textContent = t("auto_unsupported"); return; }
   $("autoBtn").textContent = a.enabled ? t("auto_off") : t("auto_on");
   $("autoMsg").textContent = a.enabled ? `${t("auto_is_on")} · ${a.path}` : "";
@@ -420,7 +424,7 @@ $("token").addEventListener("change", () => { if (!$("discList").children.length
   if (c.latitude != null) $("lat").value = c.latitude;
   if (c.longitude != null) $("lon").value = c.longitude;
   if (c.ping_target) $("ping").value = c.ping_target;
-  if (!state.configured && !LANG) LANG = c.language || "en";
+  if (!langExplicit && state.configured && (c.language === "de" || c.language === "en")) LANG = c.language;
   applyLang();
   showStep(0);
   discover();   // look for adapters right away

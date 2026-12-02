@@ -110,6 +110,63 @@ class Discover(unittest.TestCase):
         self.assertEqual(r["found"][-1]["kind"], "other")  # router last
 
 
+class Autostart(unittest.TestCase):
+    def test_no_second_launcher_under_a_service_manager(self):
+        import autostart
+        old = os.environ.get("INVOCATION_ID")
+        os.environ["INVOCATION_ID"] = "abc"
+        try:
+            st = autostart.status()
+            self.assertEqual((st["enabled"], st["external"]), (True, "systemd"))
+            self.assertEqual(autostart.enable("monitor.py", "."), st)   # no file written
+            with self.assertRaises(RuntimeError):
+                autostart.disable()
+        finally:
+            if old is None:
+                os.environ.pop("INVOCATION_ID", None)
+            else:
+                os.environ["INVOCATION_ID"] = old
+
+
+class LocationBeforeSetup(unittest.TestCase):
+    def test_no_stub_config_is_written_before_setup(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = monitor.CONFIG_PATH
+            monitor.CONFIG_PATH = os.path.join(d, "config.json")
+            try:
+                cfg = {}
+                monitor.save_location(cfg, 48.14, 11.58)
+                self.assertFalse(os.path.exists(monitor.CONFIG_PATH))
+                self.assertEqual(cfg["latitude"], 48.14)
+            finally:
+                monitor.CONFIG_PATH = old
+
+
+class DeviceLock(unittest.TestCase):
+    def test_collector_reads_only_while_holding_the_device_lock(self):
+        lock, stop, seen = threading.Lock(), threading.Event(), []
+
+        class B:
+            def discover(self):
+                seen.append(("discover", lock.locked()))
+            def read(self):
+                seen.append(("read", lock.locked()))
+                stop.set()
+                return {"rx_phy": 1, "tx_phy": 1, "spectrum": None, "raw_avm": None}
+            def reset(self):
+                pass
+
+        old = monitor.DB_PATH
+        with tempfile.TemporaryDirectory() as d:
+            monitor.DB_PATH = os.path.join(d, "t.db")
+            try:
+                monitor.collector_loop(dict(monitor.DEFAULT_CONFIG, poll_seconds=0.1), B(), monitor.Broadcaster(),
+                                       stop, lock)
+            finally:
+                monitor.DB_PATH = old
+        self.assertEqual(seen, [("discover", True), ("read", True)])
+
+
 class SetupSave(unittest.TestCase):
     def test_save_encrypts_password_and_starts_collecting(self):
         with tempfile.TemporaryDirectory() as d:

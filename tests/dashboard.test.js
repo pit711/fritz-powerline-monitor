@@ -32,3 +32,24 @@ test("every visible German string used as a key is unique (no silent overrides)"
   const dup = keys.filter((k, i) => keys.indexOf(k) !== i);
   assert.deepStrictEqual(dup, []);
 });
+
+test("setupCanvas keeps the CSS height stable on scaled displays", () => {
+  // regression: canvas.height = h*dpr rewrote the height attribute that the
+  // next call read back, so every redraw grew the chart at dpr != 1
+  const src = main.match(/function setupCanvas\(c\) \{[\s\S]*?\n\}/)[0];
+  const setupCanvas = new Function("dpr", `${src}; return setupCanvas;`)(() => 1.5);
+  const attrs = { height: "420" };
+  const c = {
+    clientWidth: 800, parentElement: { clientWidth: 800 }, dataset: {}, style: {},
+    getAttribute: k => attrs[k], getContext: () => ({ setTransform() {} }),
+    set height(v) { attrs.height = String(v); }, get height() { return +attrs.height; }, width: 0,
+  };
+  for (let i = 0; i < 5; i++) setupCanvas(c);
+  assert.strictEqual(c.style.height, "420px");
+  assert.strictEqual(c.height, 630);
+});
+
+test("analysis wait does not depend on requestAnimationFrame (never fires in hidden tabs)", () => {
+  const line = main.match(/const nextFrame = .*/)[0];
+  assert.ok(!line.includes("requestAnimationFrame"), line);
+});

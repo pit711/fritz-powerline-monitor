@@ -548,11 +548,19 @@ class Broadcaster:
 # Collector
 # ============================================================================
 
-def collector_loop(cfg, backend, broadcaster, stop=None):
+def collector_loop(cfg, backend, broadcaster, stop=None, device_lock=None):
+    """Poll the backend every poll_seconds until stop is set.
+
+    device_lock serializes all requests to the adapter (collector, setup
+    test/search, a collector that is being replaced): the FRITZ handles only
+    one client at a time (see CLAUDE.md).
+    """
     stop = stop or threading.Event()
+    device_lock = device_lock or threading.Lock()
     conn = db_connect()
     try:
-        backend.discover()
+        with device_lock:
+            backend.discover()
     except Exception as e:
         log("disco", f"error: {e} — will retry")
 
@@ -564,7 +572,10 @@ def collector_loop(cfg, backend, broadcaster, stop=None):
         t0 = time.time()
         ping_ms = None
         try:
-            sample = backend.read()
+            with device_lock:
+                if stop.is_set():
+                    break
+                sample = backend.read()
             if ping_target:
                 ping_ms = ping_once(ping_target, timeout=ping_timeout)
             ts = int(time.time())
@@ -591,6 +602,7 @@ def collector_loop(cfg, backend, broadcaster, stop=None):
         elapsed = time.time() - t0
         stop.wait(max(0.5, interval - elapsed))
     backend.reset()
+    conn.close()
     log("poll", "collector stopped")
 
 
@@ -1227,12 +1239,17 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n) or b"{}")
         rt = self.server.runtime
         try:
+            # searches and connection tests talk to the adapter: never in
+            # parallel with the collector's polls
             if path == "/api/setup/discover":
-                return self._send(200, setup_discover())
+                with rt.device_lock:
+                    return self._send(200, setup_discover())
             if path == "/api/setup/scan":
-                return self._send(200, setup_scan(body))
+                with rt.device_lock:
+                    return self._send(200, setup_scan(body))
             if path == "/api/setup/test":
-                return self._send(200, setup_test(body, rt))
+                with rt.device_lock:
+                    return self._send(200, setup_test(body, rt))
             if path == "/api/setup/save":
                 return self._send(200, setup_save(body, rt))
             if path == "/api/setup/autostart":
@@ -1423,6 +1440,7 @@ class Runtime:
         self.devcache = None
         self.server = None
         self.setup_token = secrets.token_urlsafe(12)  # required for setup calls from other hosts
+        self.device_lock = threading.Lock()  # one request to the adapter at a time, across restarts
         self._stop = None
         self._thread = None
         self._lock = threading.Lock()
@@ -1438,11 +1456,13 @@ class Runtime:
             if self._stop:
                 self._stop.set()
                 self._thread.join(timeout=20)
+                if self._thread.is_alive():
+                    log("main", "previous collector still finishing a request — the device lock keeps them apart")
             self.cfg, self.backend = cfg, backend
             self.devcache = DeviceInfoCache(backend)
             self._stop = threading.Event()
             self._thread = threading.Thread(target=collector_loop, daemon=True,
-                                            args=(cfg, backend, self.broadcaster, self._stop))
+                                            args=(cfg, backend, self.broadcaster, self._stop, self.device_lock))
             self._thread.start()
             self._attach()
             log("main", f"collecting with backend {type(backend).name}")
@@ -1616,6 +1636,9 @@ def setup_save(body, runtime):
         cfg["latitude"] = cfg["longitude"] = None
     if cfg["backend"] == "avm" and not cfg.get("password"):
         raise ValueError("the FRITZ!Powerline adapter needs its password")
+    # Validate before touching config.json, so a failing backend leaves the
+    # running setup and the file consistent.
+    make_backend(dict(cfg)).reset()
     raw = {k: v for k, v in cfg.items() if k != "password"}
     raw["password_enc"] = encrypt_password(cfg["password"]) if cfg.get("password") else None
     raw["password_scheme"] = PASSWORD_SCHEME if cfg.get("password") else None
@@ -1625,7 +1648,11 @@ def setup_save(body, runtime):
     os.chmod(tmp, 0o600)
     os.replace(tmp, CONFIG_PATH)
     log("setup", f"config saved (backend {cfg['backend']})")
-    runtime.start(load_config())
+    try:
+        new_cfg = load_config()
+    except SystemExit as e:  # load_config exits on unreadable config — not in a request thread
+        raise ValueError(str(e))
+    runtime.start(new_cfg)
     return {"ok": True}
 
 
@@ -2052,17 +2079,18 @@ def save_location(cfg, lat, lon):
             raise ValueError("latitude and longitude must be numbers, e.g. 48.14 and 11.58")
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             raise ValueError("latitude must be within ±90 and longitude within ±180")
-    raw = {}
-    if os.path.exists(CONFIG_PATH):
-        with open(CONFIG_PATH) as f:
-            raw = json.load(f)
+    cfg["latitude"], cfg["longitude"] = lat, lon
+    if not os.path.exists(CONFIG_PATH):
+        # setup not done yet: keep it in memory; the setup page saves it with the rest
+        return lat, lon
+    with open(CONFIG_PATH) as f:
+        raw = json.load(f)
     raw["latitude"], raw["longitude"] = lat, lon
     tmp = CONFIG_PATH + ".tmp"
     with open(tmp, "w") as f:
         json.dump(raw, f, indent=2)
     os.chmod(tmp, 0o600)
     os.replace(tmp, CONFIG_PATH)
-    cfg["latitude"], cfg["longitude"] = lat, lon
     log("config", f"location set to {lat},{lon}")
     return lat, lon
 
