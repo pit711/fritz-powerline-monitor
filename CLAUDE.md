@@ -106,7 +106,8 @@ Device-pattern detection lives in `detect.js` (V3, default) and inline in `dashb
 2. deviation in noise units: σ from MAD of successive differences; dips vs. the 85th percentile (undisturbed level), spikes vs. the median;
 3. NMF per polarity (smallest k reaching 85 % explained), components = fingerprint × activation;
 4. per component: 2-means on/off split, significance gate (`minOnLevel` σ), 24 h autocorrelation, short-cycle period, hour profile → `taeglich` / `taktend` / `dauer` / `sporadisch` + confidence;
-5. daily band scan on the NMF residual for weak narrow devices; spike components anti-correlated with a dip on the same band are dropped.
+5. daily band scan on the NMF residual for weak narrow devices; spike components anti-correlated with a dip on the same band are dropped;
+6. `suggestAppliances()`: fuzzy match against `APPLIANCES` (time window, duration, cycle, duty, bandwidth) plus an "unknown" score; for daily spikes the complementary window is matched. Icons for each `id` live in `APPLIANCE_ICONS` in dashboard.html — add both together.
 Runs on Woche and Monat for the shown direction (Rx/Tx); the confidence slider filters the cached result.
 
 Key client-side details:

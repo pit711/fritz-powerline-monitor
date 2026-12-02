@@ -412,6 +412,7 @@
     const strength = Math.min(1, (onLevel - ctx.minOnLevel + 1) / 4);
     comp.confidence = Math.max(0, Math.min(1, 0.5 * repeat + 0.3 * strength + 0.2 * Math.min(1, share * 5)));
     comp.label = describe(comp);
+    comp.candidates = suggestAppliances(comp);
     return comp;
   }
 
@@ -460,6 +461,91 @@
       b = e;
     }
     return out;
+  }
+
+  // ---------- 6. appliance candidates ----------
+  // Fuzzy match of a pattern against typical appliance behaviour. The
+  // memberships encode common timer/cycle habits (e.g. fridge compressors
+  // cycle every ~30–90 min, PV inverters run in daylight, night-storage
+  // heaters on off-peak tariff 22–06 h); they are plausibility hints, not an
+  // identification — the spectrum alone cannot name an appliance.
+  function trap(x, a, b, c, d) {
+    if (x == null || isNaN(x)) return 0;
+    if (x <= a || x >= d) return 0;
+    if (x >= b && x <= c) return 1;
+    return x < b ? (x - a) / (b - a) : (d - x) / (d - c);
+  }
+  // Same on the 24-h clock: hour ranges may wrap midnight (a > d allowed).
+  function trapHour(h, a, b, c, d) {
+    const rel = x => (x - a + 24) % 24;
+    return trap(rel(h) + 1e-9, 0, rel(b), rel(c), rel(d) || 24);
+  }
+
+  const APPLIANCES = [
+    { id: "fridge", name: "Kühl-/Gefrierschrank",
+      m: f => f.taktend * trap(f.periodMin, 15, 30, 90, 150) * trap(f.duty, 0.1, 0.25, 0.65, 0.85) },
+    { id: "pump", name: "Heizungs-/Umwälzpumpe",
+      m: f => Math.max(f.taktend * trap(f.periodMin, 60, 120, 360, 480), 0.5 * f.dauer) * (f.narrow ? 1 : 0.7) },
+    { id: "heatpump", name: "Wärmepumpe / Klimagerät",
+      m: f => Math.max(f.taktend * trap(f.periodMin, 40, 90, 300, 420), 0.4 * f.dauer) * (f.broad ? 1 : 0.5) },
+    { id: "pv", name: "PV-Wechselrichter",
+      m: f => f.daily * trapHour(f.start, 5, 7, 10, 12) * trap(f.hours, 5, 7, 14, 16) * (f.broad ? 1 : 0.4) },
+    { id: "aquarium", name: "Aquarium-/Pflanzenlicht (Timer)",
+      m: f => f.daily * trapHour(f.start, 5, 6, 12, 14) * trap(f.hours, 5, 8, 13, 15) },
+    { id: "tv", name: "TV / Unterhaltung",
+      m: f => f.daily * trapHour(f.start, 15, 17, 21, 22) * trap(f.hours, 1, 2, 6, 8) },
+    { id: "light", name: "Beleuchtung (LED/Dimmer)",
+      m: f => f.daily * trapHour(f.start, 14, 16, 20, 21) * trap(f.hours, 2, 3, 8, 10) * (f.broad ? 1 : 0.6) },
+    { id: "night", name: "Nachtspeicher / Boiler (Nachtstrom)",
+      m: f => f.daily * trapHour(f.start, 20, 21, 1, 3) * trap(f.hours, 3, 5, 9, 11) },
+    { id: "coffee", name: "Kaffeemaschine / Wasserkocher",
+      m: f => Math.max(f.daily, 0.5 * f.sporadic) * trapHour(f.start, 4, 5, 9, 10) * trap(f.hours, 0, 0.5, 2, 4) },
+    { id: "charger", name: "Ladegerät / Schaltnetzteil",
+      m: f => (f.narrow ? 1 : 0.3) * Math.max(f.sporadic * 0.7, f.daily * trapHour(f.start, 19, 21, 1, 3)) },
+    { id: "ev", name: "E-Auto / Wallbox",
+      m: f => (f.broad ? 1 : 0.3) * trap(f.medianRunMin, 120, 240, 600, 900) *
+        Math.max(0.6 * f.sporadic, 0.5 * f.daily * trapHour(f.start, 16, 18, 23, 1)) },
+    { id: "washer", name: "Wasch-/Spülmaschine, Trockner",
+      m: f => f.sporadic * trap(f.medianRunMin, 30, 60, 180, 300) },
+    { id: "router", name: "Router / NAS / PC (Dauerbetrieb)",
+      m: f => f.dauer * (f.narrow ? 1 : 0.7) },
+    { id: "tool", name: "Staubsauger / Werkzeug / Föhn",
+      m: f => f.sporadic * trap(f.medianRunMin, 0, 10, 40, 70) },
+    { id: "timer", name: "Gerät mit Zeitschaltuhr",
+      m: f => 0.3 * f.daily },
+  ];
+  const UNKNOWN_SCORE = 0.15;  // "none of the above" competes with every candidate
+
+  /**
+   * Rank plausible appliance types for one detected pattern.
+   * @param {object} dev  device from detectDevicesV3
+   * @returns {{id, name, p}[]}  up to 3 candidates, p = share of total score (incl. "unknown")
+   */
+  function suggestAppliances(dev) {
+    const w = dev.window || { start: 0, hours: 24 };
+    let kind = dev.kind, start = w.start, hours = w.hours;
+    // A spike = a usually running source is OFF in this window, so the
+    // appliance itself runs in the complementary window.
+    if (dev.polarity === "spike" && kind === "taeglich") {
+      start = w.end; hours = 24 - w.hours;
+    } else if (dev.polarity === "spike") {
+      kind = "dauer";
+    }
+    const bw = dev.freqHiMHz - dev.freqLoMHz;
+    const f = {
+      daily: kind === "taeglich" ? 1 : 0, taktend: kind === "taktend" ? 1 : 0,
+      dauer: kind === "dauer" ? 1 : 0, sporadic: kind === "sporadisch" ? 1 : 0,
+      start, hours, duty: dev.duty, medianRunMin: dev.medianRunMin,
+      periodMin: dev.period ? dev.period.periodMin : null,
+      broad: bw >= 15, narrow: bw <= 3,
+    };
+    const scored = APPLIANCES.map(a => ({ id: a.id, name: a.name, s: a.m(f) })).filter(a => a.s > 0);
+    const total = scored.reduce((t, a) => t + a.s, UNKNOWN_SCORE);
+    return scored
+      .map(a => ({ id: a.id, name: a.name, p: a.s / total }))
+      .filter(a => a.p >= 0.05)
+      .sort((a, b) => b.p - a.p)
+      .slice(0, 3);
   }
 
   /**
@@ -521,7 +607,7 @@
     return { devices, diag };
   }
 
-  const api = { detectDevicesV3, nmf, autocorr, peakWindow, classify, DEFAULTS };
+  const api = { detectDevicesV3, suggestAppliances, APPLIANCES, nmf, autocorr, peakWindow, classify, DEFAULTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PlcDetect = api;
 })(typeof window !== "undefined" ? window : globalThis);

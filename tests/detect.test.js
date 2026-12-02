@@ -4,7 +4,7 @@
 process.env.TZ = "UTC";
 const test = require("node:test");
 const assert = require("node:assert");
-const { detectDevicesV3, nmf, peakWindow } = require("../detect.js");
+const { detectDevicesV3, suggestAppliances, nmf, peakWindow } = require("../detect.js");
 
 const N = 200, G = 4, STEP = 900;
 const freq = c => (c * G + 74) / 40.96;
@@ -118,4 +118,24 @@ test("peakWindow handles windows across midnight", () => {
   const p = new Array(24).fill(0);
   [22, 23, 0, 1].forEach(h => (p[h] = 1));
   assert.deepStrictEqual(peakWindow(p), { start: 22, end: 2, hours: 4 });
+});
+
+const dev = o => Object.assign({ polarity: "dip", kind: "sporadisch", duty: 0.2, medianRunMin: 60, period: null,
+  freqLoMHz: 10, freqHiMHz: 20, window: { start: 0, end: 24, hours: 24 } }, o);
+
+test("appliance candidates follow the time pattern", () => {
+  const top = d => suggestAppliances(dev(d))[0].id;
+  assert.strictEqual(top({ kind: "taktend", duty: 0.4, period: { periodMin: 50, acf: 0.6 }, freqHiMHz: 12 }), "fridge");
+  assert.strictEqual(top({ kind: "taeglich", window: { start: 18, end: 22, hours: 4 } }), "tv");
+  assert.strictEqual(top({ kind: "taeglich", window: { start: 22, end: 5, hours: 7 } }), "night");
+  assert.strictEqual(top({ kind: "dauer", duty: 0.9, freqHiMHz: 11 }), "router");
+  // spike = source pauses at night → runs in daylight, broadband → PV inverter
+  assert.strictEqual(top({ polarity: "spike", kind: "taeglich", freqLoMHz: 5, freqHiMHz: 40,
+    window: { start: 19, end: 7, hours: 12 } }), "pv");
+});
+
+test("candidate shares never exceed 100 % and leave room for unknown", () => {
+  const c = suggestAppliances(dev({ kind: "taeglich", window: { start: 8, end: 18, hours: 10 } }));
+  const sum = c.reduce((t, x) => t + x.p, 0);
+  assert.ok(c.length >= 1 && sum < 1, String(sum));
 });
