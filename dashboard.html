@@ -145,11 +145,15 @@
   .dev-card .conf { height: 4px; background: #21262d; border-radius: 2px; overflow: hidden; }
   .dev-card .conf i { display: block; height: 100%; background: var(--c); }
   .hidden-forever { display: none !important; }
+  .langsw { font-size: 12px; color: #6e7681; margin-left: 10px; }
+  .langsw a { color: #8b949e; text-decoration: none; }
+  .langsw a:hover { color: #e6edf3; }
 </style>
 </head>
 <body>
 <header>
   <h1>FRITZ!Powerline<small id="adapterInfo"></small></h1>
+  <span class="langsw"><a href="?lang=de">DE</a> · <a href="?lang=en">EN</a></span>
   <div class="stats">
     <span><span class="pulse" id="pulse"></span><span id="lastTs">–</span></span>
     <span class="rx">Rx <b id="rxRate">–</b> Mbit/s</span>
@@ -409,6 +413,169 @@
 
 <script src="detect.js"></script>
 <script>
+// ---- UI language (de / en) -------------------------------------------------
+// The UI is written in German; English is applied on top: exact strings via
+// I18N_EN, strings with numbers via I18N_PHRASES (substring replacements),
+// canvas labels by wrapping fillText/measureText, everything rendered later
+// via a MutationObserver. Choice: ?lang=xx > saved choice > browser language.
+const UI_LANG = (() => {
+  const q = new URLSearchParams(location.search).get("lang");
+  if (q === "de" || q === "en") { try { localStorage.setItem("uiLang", q); } catch (e) {} return q; }
+  try { const s = localStorage.getItem("uiLang"); if (s === "de" || s === "en") return s; } catch (e) {}
+  return (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
+})();
+const LOCALE = UI_LANG === "en" ? "en-GB" : LOCALE;
+
+const I18N_EN = {
+  "Woche": "Week", "Monat": "Month", "Tag": "Day", "Heute": "Today",
+  "SNR-Spektrum (dB pro OFDM-Träger)": "SNR spectrum (dB per OFDM carrier)",
+  "Rx Mittel": "Rx mean", "Tx Mittel": "Tx mean", "Mittel": "Mean",
+  "Rx (Mittel)": "Rx (mean)", "Tx (Mittel)": "Tx (mean)",
+  "Wasserfall (rollende SNR-Historie)": "Waterfall (rolling SNR history)",
+  "Grau": "Gray",
+  "Neueste oben · 1 Zeile = 1 Sample (~": "Newest on top · 1 row = 1 sample (~",
+  "s) · Historie ≈": "s) · history ≈", "· Maus = Cursor-Info": "· mouse = cursor info",
+  "Datenrate": "PHY rate", "Roundtrip nach": "Round trip to",
+  "Wasserfall (Frequenz × Zeit, neueste oben)": "Waterfall (frequency × time, newest on top)",
+  "Geräte-Muster aus": "Device patterns off", "an": "on",
+  "Klicke in den Wasserfall, um Spektrum-Snapshot zum gewählten Zeitpunkt zu laden →":
+    "Click into the waterfall to load the spectrum snapshot at that time →",
+  "Mind. Konfidenz": "Min. confidence", "Invertiert": "Inverted", "Schwelle": "Threshold",
+  "Mind. Tage": "Min. days", "Mind. Dauer": "Min. duration",
+  "Spektrum-Snapshot": "Spectrum snapshot", "– zum Anzeigen in Heatmap klicken –": "– click the heatmap to show –",
+  "Live-Übersicht": "Live overview", "Aktive Carrier (Rx)": "Active carriers (Rx)",
+  "Spektrale Effizienz": "Spectral efficiency", "Notched Carrier (Rx)": "Notched carriers (Rx)",
+  "Powerline-Adapter": "Powerline adapters", "Lokal": "Local", "Verbindet zu": "Connects to",
+  "Lokaler Web-Endpoint": "Local web endpoint", "Ping-Ziel": "Ping target",
+  "Spektrum-Eigenschaften": "Spectrum properties", "Frequenzbereich": "Frequency range",
+  "Aktive Carrier Rx": "Active carriers Rx", "Aktive Carrier Tx": "Active carriers Tx",
+  "Bester Träger (Rx)": "Best carrier (Rx)", "Schwächster Träger (Rx)": "Weakest carrier (Rx)",
+  "Datenrate über Zeit (Rx)": "PHY rate over time (Rx)", "Datenrate über Zeit (Tx)": "PHY rate over time (Tx)",
+  "Fenster": "Window", "Ø Mbit/s": "avg Mbit/s", "Ping über Zeit": "Ping over time",
+  "letzte 5 min": "last 5 min", "letzte Stunde": "last hour", "letzte 24 h": "last 24 h",
+  "letzte 7 Tage": "last 7 days", "letzte 30 Tage": "last 30 days",
+  "Service & Datenbank": "Service & database", "Gestartet": "Started", "Poll-Intervall": "Poll interval",
+  "Letzter Rollup": "Last rollup", "Nächster Rollup": "Next rollup", "täglich um 03:00": "daily at 03:00",
+  "DB-Größe": "DB size", "Live-Bereich": "Live range", "Arch-Bereich": "Archive range",
+  "Notches & Amateurfunk-Bänder": "Notches & amateur radio bands",
+  "aus aktueller Messung erkannt": "detected in the latest sample",
+  "Bereich (MHz)": "Range (MHz)", "Träger im Band": "Carriers in band",
+  "RX gesperrt": "RX blocked", "TX gesperrt": "TX blocked",
+  "vollständig gesperrt": "fully blocked", "nur eine Richtung": "one direction only",
+  "Wie funktioniert HomePlug AV2?": "How does HomePlug AV2 work?",
+  "Übertragung über das Stromnetz:": "Transmission over mains wiring:",
+  "im Bereich, aufgeteilt in": "in the range, split into", "-Schritte (hier": " steps (here",
+  "sichtbare Carrier-Bins, je": "visible carrier bins, each", "breit).": "wide).",
+  "Adaptives Bitloading:": "Adaptive bit loading:", "alle 3 Sekunden neu berechnet": "recomputed every 3 seconds",
+  "— genau die Frequenz, mit der wir abfragen.": "— exactly the rate at which we poll.",
+  "Slot-Synchronisation mit dem Netz:": "Slot synchronisation with the mains:",
+  "in unseren Daten beziehen sich auf": "in our data refer to",
+  "6 Zeitschlitze pro AC-Halbwelle": "6 time slots per AC half-cycle", "und": "and",
+  "aktiv von 6 möglichen.": "active out of 6.",
+  "Permanent-Notches (regulatorisch):": "Permanent notches (regulatory):",
+  "permanent leere Bereiche": "permanently empty ranges",
+  "Verschlüsselung:": "Encryption:", "Brutto vs. netto:": "Gross vs. net:",
+  "Kein rhythmisches Muster erkannt — versuche Schwelle / Tage / Dauer zu reduzieren, oder den Modus umzuschalten.":
+    "No rhythmic pattern found — try lowering threshold / days / duration, or switch the mode.",
+  "zurück": "back", "vor": "forward", "aktueller Zeitpunkt": "now",
+  "Aktivität je Stunde (0–23 Uhr)": "Activity per hour (0–23 h)",
+  "V2 filtert Amateurfunk-Notches und dauerhaft deaktivierte Träger raus. V3 zerlegt das Spektrum per NMF in Geräte-Fingerabdrücke und bewertet deren Zeitverhalten.":
+    "V2 drops amateur-band notches and permanently disabled carriers. V3 splits the spectrum into appliance fingerprints with NMF and rates their timing.",
+  "könnte": "could be", "— das Spektrum allein identifiziert kein Gerät.": "— the spectrum alone identifies no appliance.",
+  "Verbinde mit Live-Stream…": "Connecting to live stream…", "Sammle Live-Daten…": "Collecting live data…",
+  "Sammle Wasserfall-Daten…": "Collecting waterfall data…", "Keine Daten im Bereich.": "No data in range.",
+  "Keine Ping-Daten im Bereich.": "No ping data in range.", "jetzt": "now",
+  "Klicke in die Heatmap, um einen Snapshot zu laden.": "Click the heatmap to load a snapshot.",
+  "Zu wenig Daten für V3.": "Not enough data for V3.",
+  "Kein Muster über der Konfidenzschwelle — Schwelle senken.": "No pattern above the confidence threshold — lower it.",
+  "Unbekanntes Muster": "Unknown pattern", "kein passendes Profil": "no matching profile",
+  ": Dieser Adapter-Typ liefert nur Datenraten, kein Spektrum je Träger. Wasserfall und Geräte-Erkennung sind deshalb ausgeblendet; Datenrate und Ping werden normal aufgezeichnet.":
+    ": this adapter type only reports PHY rates, no per-carrier spectrum. Waterfall and device detection are hidden; PHY rate and ping are recorded as usual.",
+  "Der Chip nutzt 230-V-Hausverkabelung als Übertragungsmedium und legt dort hochfrequente OFDM-Signale (1.8–67 MHz) auf. Die AC-Mains koppelt diese über parasitäre Kapazitäten zwischen den Adern weiter — der Chip sieht typischerweise":
+    "The chip uses the 230 V house wiring as transmission medium and puts high-frequency OFDM signals (1.8–67 MHz) on it. The mains wiring carries them on via parasitic capacitance between the conductors — the chip typically sees",
+  "Pro Träger schätzt das Modem das SNR und entscheidet, wieviele Bits es pro Symbol moduliert (BPSK = 1 Bit, QPSK = 2, 16-QAM = 4, …, 4096-QAM = 12 Bits). Saubere Träger (z.B. 30 dB+) bekommen 1024-QAM, verrauschte werden ganz abgeschaltet. Diese „Tone Map\" wird etwa":
+    "For each carrier the modem estimates the SNR and decides how many bits per symbol to modulate (BPSK = 1 bit, QPSK = 2, 16-QAM = 4, …, 4096-QAM = 12 bits). Clean carriers (e.g. 30 dB+) get 1024-QAM, noisy ones are switched off. This \"tone map\" is",
+  "(50 Hz × 2 Halbwellen × 6 Slots = 600 Zeitschlitze pro Sekunde). Manche Schlitze sind durch Schaltnetzteile, Dimmer oder andere Geräte chronisch verrauscht — der Chip schaltet sie selektiv ab. Hier siehst du gerade":
+    "(50 Hz × 2 half-cycles × 6 slots = 600 time slots per second). Some slots are chronically noisy from switching power supplies, dimmers or other appliances — the chip disables them selectively. Right now you see",
+  "Damit Powerline keine Amateurfunk-Empfänger stört, schreibt die BNetzA (in DE über die Verfügung 6/2017 / IEC 61000-3-8 / EN 50561-1)":
+    "So that powerline does not disturb amateur radio receivers, regulators (EU: EN 50561-1, in Germany BNetzA order 6/2017 / IEC 61000-3-8) require",
+  "in den Amateurbändern vor. Das siehst du als schwarze Streifen in den gelb markierten Bändern im Wasserfall — und in der Tabelle oben mit „RX gesperrt = 100 %\".":
+    "in the amateur bands. You see them as black stripes in the yellow-marked bands of the waterfall — and in the table above as \"RX blocked = 100 %\".",
+  "Alle Pakete werden per 128-bit AES verschlüsselt; die Adapter handeln den Schlüssel beim Pairing (Knopfdruck oder via FRITZ!Box-Master) aus. Ein Nachbar in derselben Stromphase kann das Signal hören, aber nicht entschlüsseln.":
+    "All packets are encrypted with 128-bit AES; the adapters negotiate the key when pairing (button press or via the FRITZ!Box). A neighbour on the same mains phase can hear the signal but not decrypt it.",
+  "„Geschwindigkeitsklasse 500\" bedeutet 500 Mbit/s als theoretischer PHY-Brutto-Wert über alle Slots & Träger. Real liegen die":
+    "\"Speed class 500\" means 500 Mbit/s as theoretical gross PHY rate over all slots & carriers. In practice",
+  "deutlich darunter (typisch 30–150 Mbit/s), denn (a) nicht alle Träger sind nutzbar, (b) MAC-Overhead frisst ~20 %, (c) Halbduplex teilt Bandbreite auf RX & TX.":
+    "are much lower (typically 30–150 Mbit/s), because (a) not all carriers are usable, (b) MAC overhead eats ~20 %, (c) half duplex splits the bandwidth between RX & TX.",
+  "detect.js nicht geladen (Dienst neu starten?) – zeige V2.": "detect.js not loaded (restart the service?) – showing V2.",
+};
+
+// Substring replacements for strings that contain numbers. Longer, more
+// specific phrases first; appliance names come from detect.js.
+const I18N_PHRASES = [
+  ["Kühl-/Gefrierschrank", "Fridge / freezer"], ["Heizungs-/Umwälzpumpe", "Heating / circulation pump"],
+  ["Wärmepumpe / Klimagerät", "Heat pump / air conditioner"], ["PV-Wechselrichter", "PV inverter"],
+  ["Aquarium-/Pflanzenlicht (Timer)", "Aquarium / plant light (timer)"], ["TV / Unterhaltung", "TV / entertainment"],
+  ["Beleuchtung (LED/Dimmer)", "Lighting (LED / dimmer)"], ["Nachtspeicher / Boiler (Nachtstrom)", "Storage heater / boiler (night tariff)"],
+  ["Kaffeemaschine / Wasserkocher", "Coffee machine / kettle"], ["Ladegerät / Schaltnetzteil", "Charger / switching power supply"],
+  ["E-Auto / Wallbox", "EV / wallbox"], ["Wasch-/Spülmaschine, Trockner", "Washer / dishwasher / dryer"],
+  ["Router / NAS / PC (Dauerbetrieb)", "Router / NAS / PC (always on)"], ["Staubsauger / Werkzeug / Föhn", "Vacuum / power tool / hair dryer"],
+  ["Gerät mit Zeitschaltuhr", "Appliance on a timer"],
+  ["SNR ↓ (Gerät an)", "SNR ↓ (appliance on)"], ["SNR ↑ (Störer pausiert)", "SNR ↑ (noise source paused)"],
+  ["dunkle Träger ausgeblendet", "dark carriers hidden"], ["dunkel ausgeblendet", "dark hidden"],
+  ["Symbole zeigen, was es sein", "Symbols show what it"], ["Teilbänder", "sub-bands"],
+  ["Mustern", "patterns"], ["Raster", "grid"], [" von ", " of "],
+  ["vermutlich ", "probably "], ["Konfidenz", "confidence"], ["Tagesrhythmus", "daily rhythm"],
+  ["×/Tag", "×/day"], ["aktiv ", "active "], ["Dauerbetrieb", "always on"], ["unregelmäßig", "irregular"],
+  ["täglich", "daily"], ["taktend", "cycling"], ["Zyklus", "cycle"], ["meist ", "mostly "], [" Uhr", " h"],
+  ["Roundtrip nach ", "Round trip to "], ["Letzte Messung: ", "Last sample: "], ["aktuell ", "now "],
+  ["Träger", "carriers"], ["(Schritt ", "(step "], ["Aufbewahrung", "retention"], ["Tage, je", "days, each"],
+  ["normal (Spikes)", "normal (spikes)"], ["invertiert (Dips)", "inverted (dips)"], ["Tag(e)", "day(s)"],
+  ["rhythmisch", "rhythmic"], ["Band/Bänder", "band(s)"], ["Tage", "days"],
+  ["KW ", "Week "],
+];
+
+function tr(s) {
+  if (UI_LANG !== "en" || typeof s !== "string") return s;
+  const key = s.replace(/\s+/g, " ").trim();
+  if (!key) return s;
+  const exact = I18N_EN[key];
+  if (exact !== undefined) return s.match(/^\s*/)[0] + exact + s.match(/\s*$/)[0];  // keep outer spacing
+  let out = s;
+  for (const [de, en] of I18N_PHRASES) if (out.includes(de)) out = out.split(de).join(en);
+  return out;
+}
+
+if (UI_LANG === "en") {
+  document.documentElement.lang = "en";
+  const fill = CanvasRenderingContext2D.prototype.fillText;
+  const measure = CanvasRenderingContext2D.prototype.measureText;
+  CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { return fill.call(this, tr(String(t)), ...a); };
+  CanvasRenderingContext2D.prototype.measureText = function (t) { return measure.call(this, tr(String(t))); };
+  const SKIP = /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/;
+  const translateTree = root => {
+    if (root.nodeType === 3) {
+      if (!root.parentElement || SKIP.test(root.parentElement.tagName)) return;
+      const t = tr(root.textContent);
+      if (t !== root.textContent) root.textContent = t;
+      return;
+    }
+    if (root.nodeType !== 1 || SKIP.test(root.tagName)) return;
+    if (root.title) { const t = tr(root.title); if (t !== root.title) root.title = t; }
+    for (const c of root.childNodes) translateTree(c);
+  };
+  const start = () => {
+    translateTree(document.body);
+    new MutationObserver(muts => {
+      for (const m of muts) {
+        if (m.type === "characterData") translateTree(m.target);
+        else m.addedNodes.forEach(translateTree);
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  };
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+}
+
 "use strict";
 
 // ============================================================================
@@ -1780,7 +1947,7 @@ function _computeArchRange(rangeKey, date) {
   if (rangeKey === "day") {
     const from = Math.floor(d.getTime()/1000);
     const end = new Date(d); end.setDate(end.getDate()+1);
-    const label = d.toLocaleDateString("de-DE", {weekday:"short", day:"2-digit", month:"short", year:"numeric"});
+    const label = d.toLocaleDateString(LOCALE, {weekday:"short", day:"2-digit", month:"short", year:"numeric"});
     return { from, to: Math.floor(end.getTime()/1000), label, max_b: 600 };
   }
   if (rangeKey === "week") {
@@ -1793,7 +1960,7 @@ function _computeArchRange(rangeKey, date) {
     // ISO week number
     const yStart = new Date(d.getFullYear(),0,1);
     const wk = Math.ceil(((d - yStart)/86400000 + yStart.getDay()+1)/7);
-    const fmt = x => x.toLocaleDateString("de-DE", {day:"2-digit", month:"short"});
+    const fmt = x => x.toLocaleDateString(LOCALE, {day:"2-digit", month:"short"});
     const label = `KW ${wk}  ·  ${fmt(d)} – ${fmt(last)} ${last.getFullYear()}`;
     return { from, to: Math.floor(end.getTime()/1000), label, max_b: 800 };
   }
@@ -1801,7 +1968,7 @@ function _computeArchRange(rangeKey, date) {
     d.setDate(1);
     const from = Math.floor(d.getTime()/1000);
     const end = new Date(d); end.setMonth(end.getMonth()+1);
-    const label = d.toLocaleDateString("de-DE", {month:"long", year:"numeric"});
+    const label = d.toLocaleDateString(LOCALE, {month:"long", year:"numeric"});
     return { from, to: Math.floor(end.getTime()/1000), label, max_b: 1000 };
   }
   return null;
@@ -1872,7 +2039,7 @@ async function loadArchive(rangeKey) {
     drawHeat(archData);
     drawSnap(null);
   } catch (e){
-    $("errBox").innerHTML = `<div class="err">Fehler: ${e.message}</div>`;
+    $("errBox").innerHTML = `<div class="err">Fehler: ${esc(e.message)}</div>`;
   }
 }
 
@@ -1890,11 +2057,16 @@ function fmtUptime(s) {
   parts.push(m + "m");
   return parts.join(" ");
 }
-function fmtTs(ts) { return ts ? new Date(ts*1000).toLocaleString("de-DE") : "–"; }
+function fmtTs(ts) { return ts ? new Date(ts*1000).toLocaleString(LOCALE) : "–"; }
 function fmtNum(v, dec=1, suffix="") {
   if (v == null) return "–";
   return (typeof v === "number" ? v.toFixed(dec) : v) + suffix;
 }
+// HTML-escape any value from the server/devices before it goes into innerHTML.
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
 function kvRow(parent, k, v, opts={}) {
   const dk = document.createElement("div"); dk.className = "k"; dk.textContent = k;
   const dv = document.createElement("div"); dv.className = "v" + (opts.mono?" mono":"") + (opts.dim?" dim":"");
@@ -1920,7 +2092,7 @@ async function loadInfo() {
   try {
     d = await fetch("/api/insights").then(r=>r.json());
   } catch (e) {
-    $("errBox").innerHTML = `<div class="err">Insights laden fehlgeschlagen: ${e.message}</div>`;
+    $("errBox").innerHTML = `<div class="err">Insights laden fehlgeschlagen: ${esc(e.message)}</div>`;
     return;
   }
 
@@ -1942,20 +2114,22 @@ async function loadInfo() {
 
   // ---- Adapters ----
   const adp = $("infoAdapters"); adp.innerHTML = "";
+  // Adapter names/status come from the devices (user-settable names on some
+  // vendors, mDNS-announced on others): escape before building HTML.
   for (const a of (d.device.adapters||[])) {
     const role = a.is_local ? "Lokal" : "Remote";
     const card = document.createElement("div");
     card.style.cssText = "padding:8px 0; border-bottom:1px solid #21262d;";
     card.innerHTML = `
       <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
-        <b style="color:#f0f6fc">${a.model || "?"}</b>
+        <b style="color:#f0f6fc">${esc(a.model || "?")}</b>
         <span class="pill ${a.is_local?'ok':''}">${role}</span>
-        <span class="pill ${a.status==='ACTIVE_AND_LINK'?'ok':'warn'}">${a.status || "?"}</span>
+        <span class="pill ${a.status==='ACTIVE_AND_LINK'?'ok':'warn'}">${esc(a.status || "?")}</span>
       </div>
       <div class="kv">
-        <div class="k">MAC</div><div class="v mono">${a.mac || "–"}</div>
-        <div class="k">Coupling</div><div class="v">${a.coupling || "–"}</div>
-        <div class="k">Verbindet zu</div><div class="v mono">${a.remote_adapters || "–"}</div>
+        <div class="k">MAC</div><div class="v mono">${esc(a.mac || "–")}</div>
+        <div class="k">Coupling</div><div class="v">${esc(a.coupling || "–")}</div>
+        <div class="k">Verbindet zu</div><div class="v mono">${esc(a.remote_adapters || "–")}</div>
       </div>`;
     adp.appendChild(card);
   }
@@ -1963,8 +2137,8 @@ async function loadInfo() {
   const meta = document.createElement("div");
   meta.style.marginTop = "8px";
   meta.innerHTML = `<div class="kv">
-    <div class="k">Lokaler Web-Endpoint</div><div class="v mono">http://${d.device.host}/</div>
-    <div class="k">Ping-Ziel</div><div class="v mono">${d.device.ping_target || "(deaktiviert)"}</div>
+    <div class="k">Lokaler Web-Endpoint</div><div class="v mono">http://${esc(d.device.host)}/</div>
+    <div class="k">Ping-Ziel</div><div class="v mono">${esc(d.device.ping_target || "(deaktiviert)")}</div>
   </div>`;
   adp.appendChild(meta);
 
@@ -2002,7 +2176,7 @@ async function loadInfo() {
         <td>${fmtNum(s.avg, 1)}</td>
         <td>${fmtNum(s.min, 0)}</td>
         <td>${fmtNum(s.max, 0)}</td>
-        <td>${(s.n||0).toLocaleString("de-DE")}</td>`;
+        <td>${(s.n||0).toLocaleString(LOCALE)}</td>`;
       tbody.appendChild(tr);
     }
   }
@@ -2020,8 +2194,8 @@ async function loadInfo() {
   kvRow(sv, "Letzter Rollup", d.service.last_rollup_ts ? fmtTs(d.service.last_rollup_ts) : "(noch nie)");
   kvRow(sv, "Nächster Rollup", "täglich um " + String(d.service.rollup_hour).padStart(2,"0") + ":00");
   kvRow(sv, "DB-Größe", fmtBytes(d.db.size_bytes));
-  kvRow(sv, "Live-Samples", `${d.db.live_count.toLocaleString("de-DE")}  (${d.db.live_retention_hours} h Aufbewahrung)`);
-  kvRow(sv, "Arch-Buckets", `${d.db.arch_count.toLocaleString("de-DE")}  (${d.db.arch_retention_days} Tage, je ${d.db.arch_bucket_seconds} s)`);
+  kvRow(sv, "Live-Samples", `${d.db.live_count.toLocaleString(LOCALE)}  (${d.db.live_retention_hours} h Aufbewahrung)`);
+  kvRow(sv, "Arch-Buckets", `${d.db.arch_count.toLocaleString(LOCALE)}  (${d.db.arch_retention_days} Tage, je ${d.db.arch_bucket_seconds} s)`);
   if (d.db.live_from) kvRow(sv, "Live-Bereich", fmtTs(d.db.live_from) + " – " + fmtTs(d.db.live_to));
   if (d.db.arch_from) kvRow(sv, "Arch-Bereich", fmtTs(d.db.arch_from) + " – " + fmtTs(d.db.arch_to));
 
@@ -2060,8 +2234,8 @@ async function refreshStats() {
   try {
     const s = await fetch("/api/stats").then(r=>r.json());
     $("dbSize").textContent     = fmtBytes(s.db_size_bytes);
-    $("liveCount").textContent  = s.live.count.toLocaleString("de-DE");
-    $("archCount").textContent  = s.arch.count.toLocaleString("de-DE");
+    $("liveCount").textContent  = s.live.count.toLocaleString(LOCALE);
+    $("archCount").textContent  = s.arch.count.toLocaleString(LOCALE);
     const info = await fetch("/api/info").then(r=>r.json());
     if (info.local_mac) $("adapterInfo").textContent = " · " + info.local_mac + " ↔ " + info.remote_mac;
     if (info.ping_target){
