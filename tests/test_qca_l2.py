@@ -295,5 +295,33 @@ class Errors(unittest.TestCase):
         self.assertIsNone(b.sock)
 
 
+class TxAlignment(unittest.TestCase):
+    """Regression for the real QCA7420 (FRITZ!Powerline 510E): TX map 12
+    carriers shorter than RX and starting 12 carriers later; one short slot
+    must not truncate the spectrum."""
+
+    def test_offset_from_length_difference(self):
+        from backends.qca_l2 import tx_offset, TX_CARRIER_OFFSET
+        self.assertEqual(tx_offset([[0] * 2690], [[0] * 2678]), 12)
+        self.assertEqual(tx_offset([], [[0] * 2678]), TX_CARRIER_OFFSET)
+        self.assertEqual(tx_offset([[0] * 100], [[0] * 400]), TX_CARRIER_OFFSET)  # implausible: fall back
+
+    def test_tx_lines_up_with_rx_on_the_carrier_axis(self):
+        from backends.qca_l2 import QcaBackend, tx_offset
+        rx = [[0] * 16 + [4] * 8 + [0] * 2666]            # active carriers 16..23
+        tx = [[0] * 4 + [4] * 8 + [0] * 2666]             # same carriers, 12 earlier in the TX map
+        off = tx_offset(rx, tx)
+        tx_aligned = [[0] * off + m for m in tx]
+        r = QcaBackend._layers("rx", rx, 4)["rx_mean"]
+        t = QcaBackend._layers("tx", tx_aligned, 4)["tx_mean"]
+        self.assertEqual([i for i, v in enumerate(r) if v], [i for i, v in enumerate(t) if v])
+
+    def test_short_slot_is_padded_not_truncating(self):
+        from backends.qca_l2 import QcaBackend
+        maps = [[4] * 2690, [4] * 908]
+        layers = QcaBackend._layers("tx", maps, 4)
+        self.assertEqual(len(layers["tx_mean"]), 673)
+
+
 if __name__ == "__main__":
     unittest.main()

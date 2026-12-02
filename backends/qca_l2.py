@@ -136,6 +136,14 @@ def parse_nw_info(payload):
 #     Res(2) NUMCARRIERS(2) Res(2) Res(4)
 TONE_SUBHDR = {VS_RX_TONE_MAP_CHAR: 22, VS_TONE_MAP_CHAR: 24}
 
+# The TX tone map (0xA070) starts later on the carrier axis than the RX map
+# (0xA090) and ends on the same last carrier: on a QCA7420 (FRITZ!Powerline
+# 510E, FW MAC-QCA7420-1.5.0.26) it had 2678 vs 2690 carriers, and only a
+# shift of 12 carriers matched the same link measured independently through
+# the AVM web API (r = 0.999; RX matched unshifted, r = 1.000). The shift is
+# taken from the length difference when both maps are available.
+TX_CARRIER_OFFSET = 12
+
 
 def parse_tone_map_first(mmtype, payload):
     """First frame of a tone map confirm -> (info dict, carrier bytes in this frame)."""
@@ -181,6 +189,15 @@ def bin_carriers(values, g):
         on = [v for v in values[i:i + g] if v > 0]
         out.append(round(sum(on) / len(on), 2) if on else 0)
     return out
+
+
+def tx_offset(rx_maps, tx_maps):
+    """Carriers to prepend to the TX tone map so it lines up with the RX map."""
+    if rx_maps and tx_maps:
+        diff = max(len(m) for m in rx_maps) - max(len(m) for m in tx_maps)
+        if 0 <= diff <= 64:
+            return diff
+    return TX_CARRIER_OFFSET
 
 
 class QcaBackend(Backend):
@@ -381,6 +398,8 @@ class QcaBackend(Backend):
         layers.update(self._layers("rx", rx_maps, g))
         try:
             tx_maps = self._tone_map(VS_TONE_MAP_CHAR, local, remote)
+            offset = tx_offset(rx_maps, tx_maps)
+            tx_maps = [[0] * offset + m for m in tx_maps]
             layers.update(self._layers("tx", tx_maps, g))
         except BackendError as e:
             # TX is optional: older firmware may refuse MME version 1 of 0xA070.
@@ -394,8 +413,10 @@ class QcaBackend(Backend):
     def _layers(prefix, maps, g):
         if not maps:
             return {}
-        n = min(len(m) for m in maps)
-        per_slot = [mods_to_db(m[:n]) for m in maps]
+        # Pad short slots instead of truncating all to the shortest: one short
+        # slot used to cut the whole spectrum (seen as 227 instead of ~670 bins).
+        n = max(len(m) for m in maps)
+        per_slot = [mods_to_db(m + [0] * (n - len(m))) for m in maps]
         cols = list(zip(*per_slot))
         mean = [sum(c) / len(c) for c in cols]
         return {f"{prefix}_mean": bin_carriers(mean, g),

@@ -1,6 +1,6 @@
 # Plan: support for powerline adapters beyond FRITZ! (US + EU)
 
-Status: implemented 02.12.2026 (backends `avm`, `qca`, `homeplug`, `devolo`). Only `avm` is confirmed on hardware; the others are tested against synthetic frames. Rate-only adapters are not recommended in the README.
+Status: implemented 02.12.2026 (backends `avm`, `qca`, `homeplug`, `devolo`). `avm` and `qca` (QCA7420 in a FRITZ!Powerline 510E, RX and TX tone maps cross-checked against the AVM API) are confirmed on hardware; `homeplug` and `devolo` are tested against synthetic frames. Rate-only adapters are not recommended in the README.
 
 ## What the market allows
 

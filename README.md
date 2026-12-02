@@ -3,7 +3,7 @@
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/711it)
 [![PayPal](https://img.shields.io/badge/PayPal-tip-00457C?logo=paypal&logoColor=white)](https://paypal.me/711IT)
 
-Real-time spectrum + link quality monitor for powerline adapters — AVM **FRITZ!Powerline** (tested) and Qualcomm-based adapters such as TP-Link AV1300 (implemented, not yet confirmed on hardware) — with a self-contained web dashboard.
+Real-time spectrum + link quality monitor for powerline adapters — AVM **FRITZ!Powerline** (tested) and Qualcomm-based adapters (backend confirmed on a QCA7420 chip, e.g. TP-Link AV1300 not yet tried) — with a self-contained web dashboard.
 
 For FRITZ! adapters it polls the hidden `/net/plc_json.lua` endpoint to read the per-carrier SNR (the same data shown in the official AVM webui's "Powerline-Spektrum" view), for Qualcomm chips it reads the tone map via HomePlug management messages; it aggregates everything into a tiered SQLite store, and renders an SDR-style waterfall + line charts in the browser.
 
@@ -53,7 +53,7 @@ The product links are Amazon affiliate links (amazon.de). They help fund the pro
 | <a href="https://www.amazon.de/dp/B00SWI2UUK?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/41dwLS7HiyL._SL160_.jpg" width="80" alt="TP-Link TL-PA8010P Kit (AV1300)"></a> | [TP-Link TL-PA8010P Kit (AV1300)](https://www.amazon.de/dp/B00SWI2UUK?tag=wobranding-21) | Qualcomm MME (`qca`) | untested | Cheap gigabit AV2 with MIMO; Qualcomm QCA7500 exposes tone maps | Linux + root needed; backend not yet confirmed on hardware |
 | <a href="https://www.amazon.de/dp/B08D8QTNKG?tag=wobranding-21"><img src="https://m.media-amazon.com/images/I/419PZniG8wL._SL160_.jpg" width="80" alt="TP-Link TL-WPA8631P Kit (AV1300 + Wi-Fi)"></a> | [TP-Link TL-WPA8631P Kit (AV1300 + Wi-Fi)](https://www.amazon.de/dp/B08D8QTNKG?tag=wobranding-21) | Qualcomm MME (`qca`) | untested | Dual-band Wi-Fi, 3 LAN ports, pass-through socket | Linux + root needed; untested |
 
-"Untested" means the protocol is implemented from documentation (AVM API family, qca/open-plc-utils) and covered by tests with synthetic frames, but nobody has run it against that adapter yet. Reports welcome.
+"Untested" means nobody has run this project against that adapter yet. The Qualcomm backend itself is confirmed on real hardware: the FRITZ!Powerline 510E uses a QCA7420 and answers Qualcomm management messages, and its RX and TX tone maps match the same link measured through the AVM web API (r = 1.00 / 0.999). Other Qualcomm chips (QCA7500 in the TP-Link sets) should behave the same. Reports welcome.
 
 **Not recommended for this project:** Broadcom-based HomePlug adapters (e.g. TP-Link AV1000/AV2000, Netgear PLP2000) and G.hn adapters (devolo Magic, TP-Link PG2400). Their chips expose no per-carrier data, so there is no spectrum, waterfall or device detection. Backends `homeplug` and `devolo` can record their PHY rate and ping history (untested on hardware). Details: [docs/multi-vendor-plan.md](docs/multi-vendor-plan.md).
 
